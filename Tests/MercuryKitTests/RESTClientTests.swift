@@ -53,6 +53,32 @@ struct HermesRESTClientTests {
         #expect(server.requests.last?.path.hasPrefix("/api/sessions/a%2Fb?") == true)
     }
 
+    @Test func profileSessionsExcludesSourcesServerSide() async throws {
+        let server = try await ScriptedHTTPServer.start { _ in
+            ScriptedHTTPResponse(200, #"{"sessions": []}"#)
+        }
+        defer { server.stop() }
+
+        _ = try await client(port: server.port).profileSessions(
+            profile: "all", limit: 30, excludeSources: ["cron", "kanban"])
+
+        let path = try #require(server.requests.first?.path)
+        let items = URLComponents(string: path)?.queryItems ?? []
+        #expect(items.first { $0.name == "exclude_sources" }?.value == "cron,kanban")
+        #expect(items.first { $0.name == "limit" }?.value == "30")
+    }
+
+    @Test func profileSessionsOmitsAnEmptyExclusion() async throws {
+        let server = try await ScriptedHTTPServer.start { _ in
+            ScriptedHTTPResponse(200, #"{"sessions": []}"#)
+        }
+        defer { server.stop() }
+
+        _ = try await client(port: server.port).profileSessions(profile: "all")
+
+        #expect(server.requests.first?.path.contains("exclude_sources") == false)
+    }
+
     // MARK: Fenced session edits (hermes-agent eb329d21ba)
 
     /// A v0.22.2+ backend: the snapshot reports revision 7, generation 2;
