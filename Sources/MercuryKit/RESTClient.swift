@@ -89,8 +89,13 @@ public struct HermesRESTClient: Sendable {
 
     /// Cross-profile session list; rows are tagged with their owning profile.
     /// Pass `profile: "all"` for every profile.
+    ///
+    /// `excludeSources` drops whole session sources (`"cron"`, `"kanban"`, …)
+    /// server-side, so they never take slots in the `limit` page. A backend
+    /// that predates the filter ignores it and returns them anyway.
     public func profileSessions(
-        profile: String, limit: Int = 50, offset: Int = 0, minMessages: Int? = nil
+        profile: String, limit: Int = 50, offset: Int = 0, minMessages: Int? = nil,
+        excludeSources: [String] = []
     ) async throws -> [SessionSummary] {
         var query = [
             URLQueryItem(name: "profile", value: profile),
@@ -99,6 +104,10 @@ public struct HermesRESTClient: Sendable {
         ]
         if let minMessages {
             query.append(URLQueryItem(name: "min_messages", value: String(minMessages)))
+        }
+        if !excludeSources.isEmpty {
+            query.append(
+                URLQueryItem(name: "exclude_sources", value: excludeSources.joined(separator: ",")))
         }
         let json = try await get("/api/profiles/sessions", query: query)
         return json["sessions"]?.arrayValue?.compactMap(SessionSummary.init(json:)) ?? []

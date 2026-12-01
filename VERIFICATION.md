@@ -2,6 +2,25 @@
 
 Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`). Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
 
+## Session source exclusion (`feat/profile-sessions-exclude-sources`)
+
+Run on 2026-12-01 on macOS 26.7.1 (arm64), against hermes-agent v0.23.5 (`a428f5344f77`, the installed backend), read from source.
+
+The bug: Mercury's "Hide scheduled sessions" still showed cron runs in Recents. The app recognized them by the `cron_<job>_<ts>` id, but a cron run that compresses continues under a fresh id. That continuation keeps `source = cron` (`run_agent.py` creates the row from the agent's platform, and cron runs with `platform="cron"`), so the prefix check missed it. Filtering after the fetch also let cron rows take slots in the page.
+
+`GET /api/profiles/sessions` already takes `exclude_sources` (comma-separated; `hermes_cli/web_routers/profiles.py`). Hermes's own sidebar uses it to keep cron out of recents.
+
+The change: `HermesRESTClient.profileSessions` gains `excludeSources: [String] = []`. When it isn't empty, the request sends `exclude_sources=<a,b>`. The default leaves the request unchanged.
+
+### Verified
+
+- `swift test`: **MercuryKit 659 tests / 86 suites** and **MercuryVoiceEngine 338 / 49**, all passing. Two new `HermesRESTClientTests` cover the joined query item and that an empty exclusion is left out. `check-api-constraints.py` passed.
+- Mercury Chat built against this branch through a local path override and ran on an iPhone against the user's own gateway. With "Hide scheduled sessions" on, Recents showed no cron runs.
+
+### Not run or pending
+
+- A backend that predates `exclude_sources`. FastAPI ignores unknown query parameters, so it should return the unfiltered list, but that wasn't tested.
+
 ## Profile routing gaps (`claude/profile-routing-gaps`)
 
 Run on 2026-11-06 on macOS 26.7.1 (arm64), against hermes-agent v0.23.0 (`2bd378ed1b`, the installed backend), live on a throwaway multiplex gateway: its own `HERMES_HOME` with a second profile `p2`, the Webapp listener on loopback, and a fake OpenAI-compatible model.
