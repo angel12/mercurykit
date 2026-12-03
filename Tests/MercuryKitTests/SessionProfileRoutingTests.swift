@@ -88,6 +88,8 @@ struct SessionProfileRoutingTests {
         try? await connection.interruptSession(sessionID: sid)
         _ = try? await connection.attachFile(sessionID: sid, dataURL: "data:text/plain;base64,aGk=")
         _ = try? await connection.modelOptions(sessionID: sid)
+        _ = try? await connection.listProcesses(sessionID: sid)
+        _ = try? await connection.killProcess(sessionID: sid, processID: "proc_1")
         _ = try? await connection.respondConnection(
             sessionID: sid, opID: "op-1", answer: ConnectionAnswer(targets: []), desktopContract: 8)
         _ = try? await connection.respondConnection(
@@ -106,6 +108,8 @@ struct SessionProfileRoutingTests {
         // naming its session as `owner.session_id` (contract 8) or
         // `session_id` (7), and `clarify.lock` naming none at all.
         "file.attach", "model.options", "connection.respond", "clarify.lock",
+        // tui_gateway live_session verbs (Task 1 probe, VERIFICATION.md)
+        "process.list", "process.kill",
     ]
 
     @Test func aProfiledSessionStampsEverySessionCall() async throws {

@@ -67,7 +67,7 @@ public struct BackgroundProcessEntry: Sendable, Equatable, Identifiable {
         let ended = json["exited_at"]?.doubleValue
         let uptime =
             json["uptime_seconds"]?.intValue
-            ?? started.map { Int(max(0, (ended ?? now.timeIntervalSince1970) - $0)) }
+            ?? started.map { Self.seconds(from: $0, to: ended ?? now.timeIntervalSince1970) }
             ?? 0
         self.init(
             id: id,
@@ -81,5 +81,49 @@ public struct BackgroundProcessEntry: Sendable, Equatable, Identifiable {
             outputTail: json["output_tail"]?.stringValue ?? json["output_preview"]?.stringValue ?? "",
             notifyOnComplete: json["notify_on_complete"]?.boolValue ?? false,
             completionReason: json["completion_reason"]?.stringValue)
+    }
+
+    /// Whole seconds from `start` to `end`. Epochs come off the wire, so a
+    /// non-finite or absurd pair must not trap `Int(_:)`: it reads as 0, and
+    /// the span is capped at ten years.
+    private static func seconds(from start: Double, to end: Double) -> Int {
+        let span = end - start
+        guard span.isFinite, span > 0 else { return 0 }
+        return Int(min(span, 315_360_000))
+    }
+}
+
+/// What `killProcess` found.
+public enum ProcessKillOutcome: Sendable, Equatable {
+    case killed
+    /// Already exited and reaped, or never this session's: nothing left to
+    /// stop. Legacy tui_gateway answers 4044; a session authority answers
+    /// 4001 with reason `process_not_found` (never `not_found`, which means
+    /// the session itself is gone and stays an error).
+    case alreadyGone
+}
+
+extension HermesConnection {
+    /// `process.list` — the background processes `sessionID` owns, running
+    /// and recently finished. Rows without an id are skipped.
+    public func listProcesses(sessionID: String) async throws -> [BackgroundProcessEntry] {
+        let result = try await request("process.list", params: ["session_id": .string(sessionID)])
+        return (result["processes"]?.arrayValue ?? []).compactMap { BackgroundProcessEntry(json: $0) }
+    }
+
+    /// `process.kill` — stop one process this session owns.
+    public func killProcess(sessionID: String, processID: String) async throws -> ProcessKillOutcome {
+        do {
+            _ = try await request(
+                "process.kill",
+                params: ["session_id": .string(sessionID), "process_id": .string(processID)])
+            return .killed
+        } catch HermesError.rpcError(let code, let message, let data)
+            where code == 4044
+            || (code == 4001
+                && (data?["reason"]?.stringValue == "process_not_found" || message == "process_not_found"))
+        {
+            return .alreadyGone
+        }
     }
 }

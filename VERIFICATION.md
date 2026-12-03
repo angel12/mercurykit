@@ -45,6 +45,16 @@ So `process.list` and `process.kill` join `HermesConnection.profileScopedMethods
 
 The throwaway gateway and the fake model server were stopped, the backgrounded `sleep 600` processes died with the gateway (none left), and the throwaway `HERMES_HOME` was deleted. The user's gateway kept running.
 
+### Verified
+
+- `swift test`: **MercuryKit 674 tests / 87 suites** and **MercuryVoiceEngine 338 / 49**, all passing. `ProcessAPITests` covers the wire shape of `process.list` / `process.kill`, the `4044` and authority `4001 process_not_found` mapping to `.alreadyGone` (`4001 not_found` and other codes still throw), and non-trapping uptime for huge or non-finite epochs. `SessionProfileRoutingTests` now drives both verbs and asserts they carry the session's profile. `check-api-constraints.py` passed.
+
+### Not run or pending
+
+- A backend older than `process.list`: expected to answer `-32601`, which `listProcesses` rethrows unchanged. Not run.
+- `process.kill` on a non-default-profile session without `profile`: not probed live (see above); the routing is covered by the unit test only.
+- No release (push, PR, tag) from this task.
+
 ## Session source exclusion (`feat/profile-sessions-exclude-sources`)
 
 Run on 2026-12-01 on macOS 26.7.1 (arm64), against hermes-agent v0.23.5 (`a428f5344f77`, the installed backend), read from source.

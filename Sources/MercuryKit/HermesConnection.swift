@@ -299,6 +299,8 @@ public actor HermesConnection {
         "file.attach", "model.options",
         // ProfileParams; names its session as `owner.session_id` (contract 8)
         "connection.respond",
+        // tui_gateway live_session verbs (Task 1 probe, VERIFICATION.md)
+        "process.list", "process.kill",
     ]
 
     /// `params` with the session's remembered `profile` added, when `method`
