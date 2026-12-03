@@ -2,6 +2,49 @@
 
 Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`). Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
 
+## Background processes (`feat/process-api`)
+
+Run on 2026-12-03 on macOS 26.7.1 (arm64), against hermes-agent v0.23.5 (`a428f5344f77`, `hermes --version`: "Hermes Agent v0.23.5 (2026.9.24)"), live on a throwaway multiplex gateway: its own `HERMES_HOME` (and `HOME`) under `/private/tmp`, `gateway.multiplex_profiles: true` with the default profile plus a second profile `p2`, the Webapp listener on loopback (`127.0.0.1:8791`), and a fake OpenAI-compatible model on `127.0.0.1:8792` (a stdlib Python server; no real provider). The user's own gateway and `~/.hermes` were not touched.
+
+The question: does the session authority need `params.profile` on `process.list` / `process.kill` for a non-default-profile session? Both are `live_session=True` handlers in `tui_gateway/methods_tools.py`.
+
+Method: a raw dial of `ws://127.0.0.1:8791/api/ws?token=<webapp/session-token>` (host-scoped, launch-profile bound, like the earlier probes; `gateway.ready` socket on the session authority). For each profile: `session.create {profile, source: "gui"}`, then `prompt.submit {session_id, text, profile, submission_id}`. The fake model's reply to a prompt containing `BGPROBE` is a `terminal` tool call `{"command": "sleep 600", "background": true}`, so the agent registered a real background process under the session's key. After `message.complete`, the four calls below were sent. Responses are verbatim (the `session_id` is the runtime id, shortened here as `<p2 sid>`).
+
+### `p2` session (non-default profile)
+
+| # | Request params | Response |
+| - | - | - |
+| 1 | `process.list {session_id}` (no `profile`) | `{"error": {"code": 4001, "message": "not_found", "data": {"reason": "not_found"}}}` |
+| 2 | `process.list {session_id, profile: "p2"}` | `{"result": {"processes": [{"session_id": "proc_dac725744dd1", "command": "sleep 600", "status": "running", "exit_code": null, "started_epoch": 1796325566.95617, "exited_at": null, "completion_reason": null, "output_tail": ""}]}}` |
+| 3 | `process.kill {session_id, process_id: "proc_dac725744dd1", profile: "p2"}` | `{"result": {"status": "killed", "session_id": "proc_dac725744dd1", "completion_reason": "killed", "termination_source": "process.kill", "output": ""}}` |
+| 4 | `process.kill {session_id, process_id: "proc_nope", profile: "p2"}` | `{"error": {"code": 4001, "message": "process_not_found", "data": {"reason": "process_not_found"}}}` |
+
+A `process.list {session_id, profile: "p2"}` after #3 shows the same row with `"status": "exited", "exit_code": -15, "completion_reason": "killed"` and an `exited_at` timestamp. Exited rows stay in the list.
+
+Not probed: `process.kill` on a `p2` session without `profile`. It runs through the same authority lookup as #1, so it would be expected to fail the same way. Not run, not asserted.
+
+### `default` session
+
+| # | Request params | Response |
+| - | - | - |
+| 1 | `process.list {session_id}` (no `profile`) | `{"result": {"processes": [{"session_id": "proc_82d1c81d68c3", "command": "sleep 600", "status": "running", "exit_code": null, "started_epoch": 1796325587.527301, "exited_at": null, "completion_reason": null, "output_tail": ""}]}}` |
+| 2 | `process.list {session_id, profile: "default"}` | the same `processes` list |
+
+### Findings
+
+- A process row's id is the `session_id` field (`proc_...`), and `process.kill` takes it as `process_id`. The `session_id` param on both calls is the chat session's runtime id.
+- `process.kill` with an unknown id answers `4001 process_not_found`, not a success.
+- `process.list` rows carry `session_id, command, status, exit_code, started_epoch, exited_at, completion_reason, output_tail`. `exited_at` and `completion_reason` are null while running.
+- Without `profile`, a non-default-profile session is not found on the socket's launch-profile authority (`4001 not_found`). With `profile`, the sibling authority answers. A default-profile session works either way.
+
+Conclusion: session authority needs params.profile on process.list/process.kill for a non-default-profile session: YES
+
+So `process.list` and `process.kill` join `HermesConnection.profileScopedMethods`, which stamps the profile the session was opened in.
+
+### Cleanup
+
+The throwaway gateway and the fake model server were stopped, the backgrounded `sleep 600` processes died with the gateway (none left), and the throwaway `HERMES_HOME` was deleted. The user's gateway kept running.
+
 ## Session source exclusion (`feat/profile-sessions-exclude-sources`)
 
 Run on 2026-12-01 on macOS 26.7.1 (arm64), against hermes-agent v0.23.5 (`a428f5344f77`, the installed backend), read from source.
