@@ -297,7 +297,7 @@ public actor HermesConnection {
         "approval.respond", "clarify.respond",
         // canonical contracts declaring profile
         "session.steer", "session.redirect", "config.set", "config.get", "image.attach_bytes",
-        "session.export", "shell.exec", "command.observe", "rollback.session_diff",
+        "session.export", "shell.exec", "command.observe", "rollback.session_diff", "inbox.read",
         // non-canonical, legacy contract declares profile
         "slash.exec", "command.dispatch", "complete.slash", "prompt.btw",
         "file.attach", "model.options",
