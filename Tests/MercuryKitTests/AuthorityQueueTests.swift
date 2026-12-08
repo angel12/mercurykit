@@ -67,6 +67,53 @@ struct AuthorityQueueTests {
         }
     }
 
+    @Test func hiddenRowsAndHoldDecode() {
+        let payload: JSONValue = [
+            "queue_held": true,
+            "pending": [["admission_id": "h", "sequence": 1, "status": "queued", "text": "intent",
+                         "display_kind": "hidden"],
+                        ["admission_id": "v", "sequence": 2, "status": "queued", "text": "hi"]],
+        ]
+        let queue = QueuedPrompt.list(from: payload)!
+        #expect(queue.map(\.isHidden) == [true, false])
+        #expect(QueuedPrompt.queueHeld(from: payload) == true)
+        #expect(QueuedPrompt.queueHeld(from: ["queue_held": false]) == false)
+        #expect(QueuedPrompt.queueHeld(from: ["pending": []]) == nil)
+    }
+
+    @Test func stopHoldsOnlyWhenTheOwnerReportsHolds() async throws {
+        let (server, connection) = try await connect { method, _ in
+            Self.base(method) ?? #"{"session_id":"local-abc","execution_generation":3}"#
+        }
+        defer { server.stop() }
+        let handle = try await connection.createSession()
+        // Owner has not reported queue_held: the flag must not be sent.
+        try await connection.interruptSession(sessionID: handle.runtimeID, holdQueue: true)
+        #expect(frames(server, "session.interrupt").last?["hold_queue"] == nil)
+        server.send(#"{"jsonrpc":"2.0","method":"event","params":{"type":"session.info","session_id":"local-abc","payload":{"pending":[],"queue_held":false,"execution_generation":3}}}"#)
+        #expect(await transportEventually { await connection.supportsQueueHold(sessionID: "local-abc") })
+        try await connection.interruptSession(sessionID: handle.runtimeID, holdQueue: true)
+        #expect(frames(server, "session.interrupt").last?["hold_queue"] == true)
+        try await connection.resumeQueue(sessionID: handle.runtimeID)
+        #expect(frames(server, "prompt.resume_queue").last == ["session_id": "local-abc"])
+    }
+
+    @Test func nullQueueHeldIsNotAHold() async throws {
+        let (server, connection) = try await connect { method, _ in
+            Self.base(method) ?? #"{"session_id":"local-abc","execution_generation":3}"#
+        }
+        defer { server.stop() }
+        let handle = try await connection.createSession()
+        #expect(QueuedPrompt.queueHeld(from: ["queue_held": nil]) == nil)
+        server.send(#"{"jsonrpc":"2.0","method":"event","params":{"type":"session.info","session_id":"local-abc","payload":{"pending":[],"queue_held":null,"execution_generation":3}}}"#)
+        // Frames are pumped in order: once this one lands the null has been seen.
+        server.send(#"{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"local-abc","seq":7,"payload":{}}}"#)
+        #expect(await transportEventually { await connection.replayWatermarks["local-abc"] == 7 })
+        #expect(await !connection.supportsQueueHold(sessionID: "local-abc"))
+        try await connection.interruptSession(sessionID: handle.runtimeID, holdQueue: true)
+        #expect(frames(server, "session.interrupt").last?["hold_queue"] == nil)
+    }
+
     // MARK: Queue decoding
 
     @Test func pendingRowsDecodeInSequenceOrder() {

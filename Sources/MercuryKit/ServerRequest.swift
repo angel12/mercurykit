@@ -221,10 +221,12 @@ public struct ServerRequestPolicy: Sendable, Equatable {
 /// by hand.
 public enum ServerRequestResult {
     /// `approval` → `{choice}` (once | session | always | deny), plus
-    /// `all: true` to resolve every queued approval with the same choice.
-    public static func approval(choice: String, all: Bool = false) -> JSONValue {
+    /// `all: true` to resolve every queued approval with the same choice, and
+    /// an optional deny `reason` (sent only when non-empty).
+    public static func approval(choice: String, all: Bool = false, reason: String? = nil) -> JSONValue {
         var result: [String: JSONValue] = ["choice": .string(choice)]
         if all { result["all"] = .bool(true) }
+        if let reason, !reason.isEmpty { result["reason"] = .string(reason) }
         return .object(result)
     }
 

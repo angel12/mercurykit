@@ -27,10 +27,15 @@ public struct GatewayEvent: Sendable, Equatable {
     /// Nil on frames published while the session is idle, on session-less
     /// frames, and from a legacy socket. `session.events.since` replays keep it.
     public var admissionID: String?
+    /// Canonical session authority only: the session's own replay epoch,
+    /// stamped beside `seq` at the top level of `params`. `seq` counts within
+    /// it; a different value means the session's numbering restarted. Nil
+    /// from a legacy socket, whose numbering is the `gateway.ready` epoch.
+    public var replayEpoch: String?
 
     public init(
         type: String, sessionID: String?, payload: JSONValue, seq: Int? = nil,
-        executionGeneration: Int? = nil, admissionID: String? = nil
+        executionGeneration: Int? = nil, admissionID: String? = nil, replayEpoch: String? = nil
     ) {
         self.type = type
         self.sessionID = sessionID
@@ -38,6 +43,7 @@ public struct GatewayEvent: Sendable, Equatable {
         self.seq = seq
         self.executionGeneration = executionGeneration
         self.admissionID = admissionID
+        self.replayEpoch = replayEpoch
     }
 
     /// Decode one event-frame `params` object ({type, session_id, seq,
@@ -51,7 +57,8 @@ public struct GatewayEvent: Sendable, Equatable {
             payload: params["payload"] ?? .null,
             seq: params["seq"]?.intValue,
             executionGeneration: params["execution_generation"]?.intValue,
-            admissionID: params["admission_id"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 })
+            admissionID: params["admission_id"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 },
+            replayEpoch: params["replay_epoch"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 })
     }
 
     /// Well-known event names (open set — unknown types must be tolerated).
@@ -154,8 +161,16 @@ public struct EventReplayBatch: Sendable, Equatable {
     public var truncated: Bool
     /// Process identity of the seq numbering; compare against the
     /// `replay_epoch` learned at `gateway.ready` — a mismatch means the
-    /// backend restarted and every watermark is stale.
+    /// backend restarted and every watermark is stale. A canonical authority
+    /// echoes the session epoch here instead (see `sessionEpoch`).
     public var epoch: String?
+    /// Canonical session authority only: the batch's `replay_epoch`, the
+    /// session's own numbering, which then supersedes `epoch`. Nil (or
+    /// empty on the wire) from a legacy backend.
+    public var sessionEpoch: String?
+    /// `snapshot_required` (canonical authority): the window cannot be
+    /// replayed — the caller must re-snapshot. Read as `truncated` too.
+    public var snapshotRequired: Bool
     /// The response could not be read as a whole batch: `events` absent or
     /// not an array, an entry that is not a decodable event frame, an
     /// unreadable `truncated`, or a `count` disagreeing with the entries
@@ -183,8 +198,11 @@ public struct EventReplayBatch: Sendable, Equatable {
         self.events = decoded
         self.latestSeq = result["latest_seq"]?.intValue
         let gap = result["truncated"]?.boolValue
-        self.truncated = gap ?? true
+        let snapshotRequired = result["snapshot_required"]?.boolValue == true
+        self.snapshotRequired = snapshotRequired
+        self.truncated = (gap ?? true) || snapshotRequired
         self.epoch = result["epoch"]?.stringValue
+        self.sessionEpoch = result["replay_epoch"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         // `count` is the gateway's own tally of what it put in `events`
         // (`len(frames)`), so it is the one field that can contradict an
         // entry dropped on the way in. A backend that omits it says nothing,
@@ -202,7 +220,9 @@ public struct EventReplayBatch: Sendable, Equatable {
 
     /// Whether these frames are provably every event after `watermark`, for
     /// `sessionID`, under the epoch `expected` — the identity and numbering
-    /// the watermark was taken with. False is not "an error occurred": it is
+    /// the watermark was taken with: the session's own epoch on a canonical
+    /// authority (compared with `sessionEpoch`), else the process epoch from
+    /// `gateway.ready` (compared with `epoch`). False is not "an error occurred": it is
     /// "this answer is not evidence that nothing was missed", and the caller
     /// must refresh instead of replaying.
     ///
@@ -245,13 +265,18 @@ public struct EventReplayBatch: Sendable, Equatable {
     public func isLossless(
         under expected: String, forSession sessionID: String, after watermark: Int
     ) -> Bool {
-        guard !truncated, !malformed, epoch == expected else { return false }
+        guard !truncated, !malformed, (sessionEpoch ?? epoch) == expected else { return false }
         // Seqs start at 1, so a watermark below 0 was never stamped by this
         // contract, and `latest` must still be at or past where we got to.
         guard watermark >= 0, let latest = latestSeq, latest >= watermark else { return false }
         var previous = watermark
         for event in events {
             guard event.sessionID == sessionID, let seq = event.seq else { return false }
+            // A canonical frame stamped under another numbering is not part
+            // of this run, however its seq lines up.
+            if let sessionEpoch, let frameEpoch = event.replayEpoch, frameEpoch != sessionEpoch {
+                return false
+            }
             // `previous + 1` unchecked would trap on a watermark at Int.max.
             let (next, overflowed) = previous.addingReportingOverflow(1)
             guard !overflowed, seq == next else { return false }
@@ -264,6 +289,23 @@ public struct EventReplayBatch: Sendable, Equatable {
 }
 
 // MARK: - Typed payloads
+
+/// What an approval asks permission for (`ApprovalKind` in
+/// `tui_gateway/contracts/server_requests.py`). An absent `kind` is a command.
+public enum ApprovalKind: Sendable, Equatable {
+    case command
+    case access(path: String, readWrite: Bool)
+    case network(host: String, label: String?)
+}
+
+extension GatewayEvent {
+    /// A `message.complete` that paused the turn rather than ending it: the
+    /// wire sends `paused: true` on a completion whose `status` is
+    /// `interrupted` (there is no `paused` status).
+    public var isPausedCompletion: Bool {
+        type == Kind.messageComplete && payload["paused"]?.boolValue == true
+    }
+}
 
 /// `approval.request` — session-keyed: at most one is SHOWN per session;
 /// answer with `approval.respond {session_id, choice, request_id?}`. The
@@ -290,6 +332,10 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public var description: String?
     /// Server-derived subset of once/session/always/deny.
     public var choices: [String]
+    /// Command (default), filesystem access, or network host.
+    public var kind: ApprovalKind = .command
+    /// Optional server-supplied risk blurb.
+    public var risk: String?
 
     /// The `srq-<hex>` id of the server→client request this came from
     /// (contract ≥ 7): answer it with `answerServerRequest(id:result:)` and
@@ -314,6 +360,7 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
             promptField(params["command"], isA: \.stringValue),
             promptField(params["description"], isA: \.stringValue),
             promptStrings(params["choices"]) != .malformed,
+            params["kind"]?.stringValue != "approval",
             var decoded = ApprovalRequest(payload: params, sessionID: sessionID)
         else { return nil }
         decoded.serverRequestID = request.id
@@ -331,6 +378,28 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
         self.executionGeneration = event.payload["execution_generation"]?.intValue
         self.command = event.payload["command"]?.stringValue
         self.description = event.payload["description"]?.stringValue
+        self.risk = event.payload["risk"]?.stringValue
+
+        // Fail closed: an incomplete or unknown kind is not shown.
+        switch event.payload["kind"]?.stringValue {
+        case nil, "command", "approval":
+            // "approval" is the session-authority prompt discriminator, not
+            // an ApprovalKind; `init(serverRequest:)` rejects it.
+            self.kind = .command
+        case "access":
+            guard let path = event.payload["path"]?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty
+            else { return nil }
+            self.kind = .access(
+                path: path, readWrite: event.payload["access"]?.stringValue == "read_write")
+        case "network":
+            guard let host = event.payload["host"]?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty
+            else { return nil }
+            self.kind = .network(host: host, label: event.payload["label"]?.stringValue)
+        default:
+            return nil
+        }
 
         if let listed = event.payload["choices"]?.arrayValue?.compactMap(\.stringValue),
             !listed.isEmpty

@@ -1,6 +1,35 @@
 # Standalone MercuryKit verification
 
-Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`). Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` is recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+
+## Hermes v1.0 adoption (`feat/v1-protocol-adoption`, `0.11.0`)
+
+Run on 2026-12-08 by the Mercury Chat app against a throwaway `hermes serve` (Hermes v1.0, desktop contract 8): its own `HERMES_HOME` and a fake OpenAI-compatible model on loopback (`127.0.0.1`; no real provider). The user's own gateway and `~/.hermes` were not touched.
+
+The release adds `queue` hidden rows / Stop holds the queue / `prompt.resume_queue`, `inbox.list` / `inbox.read`, access and network approval kinds with a deny reason, paused completions (`paused: true` on a `message.complete` whose `status` is `interrupted`), relay close codes 4513/4514, `before_cursor` transcript paging, `client.hello` one-round-trip reconnect with client identity, and replay under each session's own `replay_epoch` (`session_epochs` in hello, `replay_epoch` on `session.events.since`, `snapshot_required`, a per-frame epoch check in `isLossless`). The live table below lists what was exercised live; the approval kinds, the deny reason, paused completions and the client identity are unit-tested only.
+
+### Live results
+
+| Check | Result |
+| - | - |
+| Inbox (`inbox.list`, `inbox.read`) | PASS |
+| Queue hold and resume (`prompt.resume_queue`) | PASS |
+| `before_cursor` transcript paging | PASS |
+| Reconnect replay after a `serve` restart mid-turn | PASS, after the per-session epoch fix. Before it, every canonical window answered `snapshot_required`. |
+| Relay close codes 4513/4514 | Not reproducible live: `serve`'s relay starts a sessions-only gateway on demand. The unit tests cover the mapping. |
+
+### Verified
+
+- `swift test`: **MercuryKit 717 tests / 91 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
+
+### Known gap
+
+- The Voice engine doesn't pass the session epoch yet, so its replay falls back to a full refresh. Chat is unaffected.
+
+### Not run or pending
+
+- 4513/4514 against a live relay (see above).
+- No release (push, PR, tag) from this task.
 
 ## Background processes (`feat/process-api`)
 

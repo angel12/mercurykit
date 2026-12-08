@@ -147,6 +147,13 @@ extension HermesConnection {
         if let revision = result["revision"]?.intValue {
             noteRevision(revision, for: handle.runtimeID)
         }
+        if QueuedPrompt.queueHeld(from: result) != nil { queueHoldSessions.insert(handle.runtimeID) }
+        if let epoch = handle.replayEpoch, adoptReplaySessionEpoch(epoch, for: handle.runtimeID) {
+            // The snapshot is the session as of `last_sequence` in its new
+            // numbering; the old cursor counted in another.
+            replayWatermarks[handle.runtimeID] = nil
+            if let last = handle.lastSequence { noteReplayWatermark(last, for: handle.runtimeID) }
+        }
         return handle
     }
 
@@ -397,15 +404,21 @@ extension HermesConnection {
     ///
     /// A session authority fences it by `execution_generation`: the newest
     /// one this connection has seen for the session goes with it.
-    public func interruptSession(sessionID: String) async throws {
+    ///
+    /// `holdQueue` also holds the session's queue so Stop doesn't start the
+    /// next queued prompt (`resumeQueue` releases it). It is sent only when
+    /// the owner has reported `queue_held` for the session
+    /// (`supportsQueueHold`); otherwise it is dropped.
+    public func interruptSession(sessionID: String, holdQueue: Bool = false) async throws {
         if speaksSessionAuthority {
             guard let generation = executionGenerations[sessionID] else {
                 throw HermesError.malformedResponse(
                     "no execution_generation known for \(sessionID); cannot interrupt")
             }
-            let handle = try await request(
-                "session.interrupt",
-                params: AuthorityWire.interruptParams(sessionID: sessionID, generation: generation))
+            var params = AuthorityWire.interruptParams(sessionID: sessionID, generation: generation)
+                .objectValue ?? [:]
+            if holdQueue && supportsQueueHold(sessionID: sessionID) { params["hold_queue"] = true }
+            let handle = try await request("session.interrupt", params: .object(params))
             if let next = handle["execution_generation"]?.intValue {
                 noteExecutionGeneration(next, for: sessionID)
             }
@@ -424,6 +437,8 @@ extension HermesConnection {
     /// `detached: true`. The session itself stays the owner's to keep.
     @discardableResult
     public func closeSession(sessionID: String) async -> SessionCloseOutcome {
+        // Leaving the session: nothing will ask to replay it again.
+        forgetReplayWatermark(for: sessionID)
         if speaksSessionAuthority { return await detachSession(sessionID: sessionID) }
         do {
             let result = try await request(
@@ -831,10 +846,34 @@ extension HermesConnection {
     /// Compatibility spelling; replay validation is shared with Voice.
     public typealias EventReplayPage = EventReplayBatch
 
-    public func sessionEventsSince(sessionID: String, lastSeen: Int) async throws -> EventReplayBatch {
-        let result = try await request("session.events.since", params: [
-            "session_id": .string(sessionID), "last_seen": .number(Double(lastSeen))])
-        return EventReplayBatch(result: result)
+    /// A window this socket's `client.hello` already answered for exactly
+    /// this `lastSeen` is returned once in place of the RPC.
+    ///
+    /// On a canonical authority the cursor counts in the session's own epoch,
+    /// sent as `replay_epoch`: `replayEpoch` when given, else the one this
+    /// connection holds from the session's frames. Without one, none is sent
+    /// (a legacy backend refuses the key; never send the process epoch).
+    public func sessionEventsSince(
+        sessionID: String, lastSeen: Int, replayEpoch: String? = nil
+    ) async throws -> EventReplayBatch {
+        if case .ready = phase, let cached = helloReplays.removeValue(forKey: sessionID),
+            cached.lastSeen == lastSeen
+        {
+            if cached.batch.snapshotRequired { forgetReplayWatermark(for: sessionID) }
+            return cached.batch
+        }
+        var params: [String: JSONValue] = [
+            "session_id": .string(sessionID), "last_seen": .number(Double(lastSeen))]
+        if let epoch = replayEpoch ?? replaySessionEpochs[sessionID], !epoch.isEmpty {
+            params["replay_epoch"] = .string(epoch)
+        }
+        let result = try await request("session.events.since", params: .object(params))
+        let batch = EventReplayBatch(result: result)
+        // The authority cannot replay this cursor: keeping it (and its
+        // epoch) would only re-ask the same refused window on every
+        // reconnect. The re-snapshot's next frame establishes both afresh.
+        if batch.snapshotRequired { forgetReplayWatermark(for: sessionID) }
+        return batch
     }
 
     public func eventsSince(sessionID: String, lastSeen: Int) async throws -> EventReplayBatch {

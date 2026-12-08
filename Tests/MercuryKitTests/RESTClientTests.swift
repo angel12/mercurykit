@@ -27,6 +27,33 @@ struct HermesRESTClientTests {
         #expect(server.requests.map(\.path) == ["/api/sessions/a%2Fb/messages"])
     }
 
+    @Test func sessionMessagesSendsBeforeCursorWithoutOffsetAndDecodesPaging() async throws {
+        let body = #"{"messages": [], "pagination": {"limit":50,"offset":0,"order":"latest","returned":50,"has_more":true,"next_cursor":"c2"}}"#
+        let server = try await ScriptedHTTPServer.start { _ in ScriptedHTTPResponse(200, body) }
+        defer { server.stop() }
+
+        let page = try await client(port: server.port).sessionMessages(
+            storedID: "s1", limit: 50, offset: 10, order: "latest", beforeCursor: "c1")
+
+        let query = Self.query(try #require(server.requests.last))
+        #expect(query["before_cursor"] == "c1")
+        #expect(query["offset"] == nil)
+        #expect(page.hasMore == true)
+        #expect(page.nextCursor == "c2")
+    }
+
+    @Test func sessionMessagesPagingFieldsAreNilWhenAbsent() async throws {
+        let server = try await ScriptedHTTPServer.start { _ in
+            ScriptedHTTPResponse(200, #"{"messages": [], "pagination": {"limit":50,"offset":0,"returned":0}}"#)
+        }
+        defer { server.stop() }
+
+        let page = try await client(port: server.port).sessionMessages(storedID: "s1")
+
+        #expect(page.hasMore == nil)
+        #expect(page.nextCursor == nil)
+    }
+
     @Test func updateSessionEncodesReservedCharactersInStoredID() async throws {
         let server = try await ScriptedHTTPServer.start(handler: Self.fencedBackend)
         defer { server.stop() }

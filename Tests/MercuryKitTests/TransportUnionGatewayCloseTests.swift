@@ -32,6 +32,18 @@ struct TransportUnionGatewayCloseTests {
         #expect(!outcome.reason.contains("4401"))
     }
 
+    @Test func relayCloseCodesExplainTheGateway() {
+        let err = NSError(domain: NSURLErrorDomain, code: -1)
+        let down = GatewayClient.closeOutcome(
+            closeCode: .init(rawValue: 4513)!, upgradeStatus: nil, error: err)
+        #expect(down.cause == .other)
+        #expect(down.reason.contains("gateway isn't running"))
+        let lost = GatewayClient.closeOutcome(
+            closeCode: .init(rawValue: 4514)!, upgradeStatus: nil, error: err)
+        #expect(lost.cause == .other)
+        #expect(lost.reason.contains("Lost the connection"))
+    }
+
     @Test func rejectedUpgradeIsClassifiedByItsStatus() {
         // A refused upgrade has no close code at all, so the status carries
         // the whole signal.
