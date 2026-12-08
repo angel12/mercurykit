@@ -265,6 +265,22 @@ public struct EventReplayBatch: Sendable, Equatable {
 
 // MARK: - Typed payloads
 
+/// What an approval asks permission for (`ApprovalKind` in
+/// `tui_gateway/contracts/server_requests.py`). An absent `kind` is a command.
+public enum ApprovalKind: Sendable, Equatable {
+    case command
+    case access(path: String, readWrite: Bool)
+    case network(host: String, label: String?)
+}
+
+extension GatewayEvent {
+    /// A `message.complete` that paused the turn (`paused: true`) rather than
+    /// ending it.
+    public var isPausedCompletion: Bool {
+        type == Kind.messageComplete && payload["paused"]?.boolValue == true
+    }
+}
+
 /// `approval.request` — session-keyed: at most one is SHOWN per session;
 /// answer with `approval.respond {session_id, choice, request_id?}`. The
 /// server queues approvals and resolves the oldest when no `request_id` is
@@ -290,6 +306,10 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public var description: String?
     /// Server-derived subset of once/session/always/deny.
     public var choices: [String]
+    /// Command (default), filesystem access, or network host.
+    public var kind: ApprovalKind = .command
+    /// Optional server-supplied risk blurb.
+    public var risk: String?
 
     /// The `srq-<hex>` id of the server→client request this came from
     /// (contract ≥ 7): answer it with `answerServerRequest(id:result:)` and
@@ -314,6 +334,7 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
             promptField(params["command"], isA: \.stringValue),
             promptField(params["description"], isA: \.stringValue),
             promptStrings(params["choices"]) != .malformed,
+            params["kind"]?.stringValue != "approval",
             var decoded = ApprovalRequest(payload: params, sessionID: sessionID)
         else { return nil }
         decoded.serverRequestID = request.id
@@ -331,6 +352,28 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
         self.executionGeneration = event.payload["execution_generation"]?.intValue
         self.command = event.payload["command"]?.stringValue
         self.description = event.payload["description"]?.stringValue
+        self.risk = event.payload["risk"]?.stringValue
+
+        // Fail closed: an incomplete or unknown kind is not shown.
+        switch event.payload["kind"]?.stringValue {
+        case nil, "command", "approval":
+            // "approval" is the session-authority prompt discriminator, not
+            // an ApprovalKind; `init(serverRequest:)` rejects it.
+            self.kind = .command
+        case "access":
+            guard let path = event.payload["path"]?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty
+            else { return nil }
+            self.kind = .access(
+                path: path, readWrite: event.payload["access"]?.stringValue == "read_write")
+        case "network":
+            guard let host = event.payload["host"]?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty
+            else { return nil }
+            self.kind = .network(host: host, label: event.payload["label"]?.stringValue)
+        default:
+            return nil
+        }
 
         if let listed = event.payload["choices"]?.arrayValue?.compactMap(\.stringValue),
             !listed.isEmpty
