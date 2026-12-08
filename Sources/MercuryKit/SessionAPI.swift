@@ -147,7 +147,7 @@ extension HermesConnection {
         if let revision = result["revision"]?.intValue {
             noteRevision(revision, for: handle.runtimeID)
         }
-        if result["queue_held"] != nil { queueHoldSessions.insert(handle.runtimeID) }
+        if QueuedPrompt.queueHeld(from: result) != nil { queueHoldSessions.insert(handle.runtimeID) }
         if let epoch = handle.replayEpoch, adoptReplaySessionEpoch(epoch, for: handle.runtimeID) {
             // The snapshot is the session as of `last_sequence` in its new
             // numbering; the old cursor counted in another.

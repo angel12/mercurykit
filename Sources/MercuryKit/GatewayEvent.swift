@@ -299,8 +299,9 @@ public enum ApprovalKind: Sendable, Equatable {
 }
 
 extension GatewayEvent {
-    /// A `message.complete` that paused the turn (`paused: true`) rather than
-    /// ending it.
+    /// A `message.complete` that paused the turn rather than ending it: the
+    /// wire sends `paused: true` on a completion whose `status` is
+    /// `interrupted` (there is no `paused` status).
     public var isPausedCompletion: Bool {
         type == Kind.messageComplete && payload["paused"]?.boolValue == true
     }

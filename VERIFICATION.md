@@ -6,7 +6,7 @@ Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.
 
 Run on 2026-12-08 by the Mercury Chat app against a throwaway `hermes serve` (Hermes v1.0, desktop contract 8): its own `HERMES_HOME` and a fake OpenAI-compatible model on loopback (`127.0.0.1`; no real provider). The user's own gateway and `~/.hermes` were not touched.
 
-Covers `queue` hidden rows / Stop holds the queue / `prompt.resume_queue`, `inbox.list` / `inbox.read`, access and network approval kinds with a deny reason, paused completions (`message.complete` status `paused`), relay close codes 4513/4514, `before_cursor` transcript paging, `client.hello` one-round-trip reconnect with client identity, and replay under each session's own `replay_epoch` (`session_epochs` in hello, `replay_epoch` on `session.events.since`, `snapshot_required`, a per-frame epoch check in `isLossless`).
+The release adds `queue` hidden rows / Stop holds the queue / `prompt.resume_queue`, `inbox.list` / `inbox.read`, access and network approval kinds with a deny reason, paused completions (`paused: true` on a `message.complete` whose `status` is `interrupted`), relay close codes 4513/4514, `before_cursor` transcript paging, `client.hello` one-round-trip reconnect with client identity, and replay under each session's own `replay_epoch` (`session_epochs` in hello, `replay_epoch` on `session.events.since`, `snapshot_required`, a per-frame epoch check in `isLossless`). The live table below lists what was exercised live; the approval kinds, the deny reason, paused completions and the client identity are unit-tested only.
 
 ### Live results
 
@@ -20,7 +20,7 @@ Covers `queue` hidden rows / Stop holds the queue / `prompt.resume_queue`, `inbo
 
 ### Verified
 
-- `swift test`: **MercuryKit 714 tests / 91 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
+- `swift test`: **MercuryKit 717 tests / 91 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
 
 ### Known gap
 

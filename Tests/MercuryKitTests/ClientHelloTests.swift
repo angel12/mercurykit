@@ -261,8 +261,55 @@ struct ClientHelloTests {
             policy: serverRequests ? .chat : .disabled,
             identity: ClientIdentity(name: "mercury-chat", version: "2.0"))
         defer { server.stop() }
-        let expected: JSONValue = ["client": ["name": "mercury-chat", "version": "2.0", "kind": "mobile"]]
+        let client: JSONValue = ["name": "mercury-chat", "version": "2.0", "kind": "mobile"]
+        // With server requests on, the identity call repeats the advertisement
+        // so an older backend that resets it per call keeps it.
+        let expected: JSONValue =
+            serverRequests ? ["client": client, "server_requests": true] : ["client": client]
         #expect(await transportEventually { frames(server, "client.capabilities").contains(expected) })
+        await connection.stop()
+    }
+
+    /// hermes v0.22.0–v0.22.4 apply every `client.capabilities` as
+    /// `advertise(bool(params.get("server_requests")))`: the last call on the
+    /// socket decides whether it answers server→client requests. The identity
+    /// call must not withdraw what the handshake advertised.
+    @Test(arguments: [ClientHelloTests.helloReady, #"{"session_authority":true}"#])
+    func identityKeepsTheAdvertisementOnAResettingBackend(ready: String) async throws {
+        let (server, connection) = try await connect(
+            ready: ready, policy: .chat, identity: ClientIdentity(name: "mercury-chat"))
+        defer { server.stop() }
+        #expect(await transportEventually { frames(server, "client.capabilities").contains { $0["client"] != nil } })
+        // What the v0.22 handler would hold after every capabilities call,
+        // with the hello's own advertisement counted first.
+        var advertised = frames(server, "client.hello").last?["capabilities"]?["server_requests"] == .bool(true)
+        for params in frames(server, "client.capabilities") {
+            advertised = params["server_requests"] == .bool(true)
+        }
+        #expect(advertised)
+        await connection.stop()
+    }
+
+    @Test func helloStampsSessionProfiles() async throws {
+        let (server, connection) = try await connect()
+        defer { server.stop() }
+        await connection.noteSessionProfile("work", for: "s1")
+        server.send(
+            #"{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s1","seq":3,"payload":{}}}"#
+        )
+        server.send(
+            #"{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s2","seq":4,"payload":{}}}"#
+        )
+        #expect(await transportEventually { await connection.replayWatermarks["s2"] == 4 })
+        server.dropConnections()
+        #expect(
+            await transportEventually(timeout: 15) {
+                await connection.phase == .ready(isReconnect: true)
+            })
+        let hello = try #require(frames(server, "client.hello").last)
+        #expect(hello["watermarks"] == ["s1": 3, "s2": 4])
+        // Only the session opened in a profile names one.
+        #expect(hello["session_profiles"] == ["s1": "work"])
         await connection.stop()
     }
 

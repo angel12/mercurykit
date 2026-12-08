@@ -588,7 +588,7 @@ public actor HermesConnection {
                     if let generation = event.payload["execution_generation"]?.intValue {
                         noteExecutionGeneration(generation, for: sessionID)
                     }
-                    if event.payload["queue_held"] != nil { queueHoldSessions.insert(sessionID) }
+                    if QueuedPrompt.queueHeld(from: event.payload) != nil { queueHoldSessions.insert(sessionID) }
                 }
                 publish(.event(event))
             }
@@ -788,12 +788,21 @@ public actor HermesConnection {
         return previous != nil && previous != epoch
     }
 
-    /// The client identity as its own call once the socket is ready
-    /// (upstream: "sent as its own call", so an older backend refuses only
-    /// it). Fire-and-forget; a failure is ignored.
+    /// The client identity as its own call once the socket is ready.
+    /// Fire-and-forget; a failure is ignored.
+    ///
+    /// When the policy is enabled the call repeats `server_requests: true`.
+    /// hermes v0.22.0–v0.22.4 apply `client.capabilities` as
+    /// `advertise(bool(params.get("server_requests")))`, so an identity-only
+    /// call would withdraw the socket's advertisement and every approval,
+    /// clarify, sudo and secret prompt would then be cancelled server-side.
+    /// v0.22.5+ update only the keys a call names, and v1.0 validates
+    /// `client` before applying anything, so the repeat is idempotent there.
     private func announceIdentity(on client: any GatewayDialing) {
         guard let clientIdentity else { return }
-        let params: JSONValue = .object(["client": clientIdentity.wire])
+        var object: [String: JSONValue] = ["client": clientIdentity.wire]
+        if serverRequestPolicy.isEnabled { object["server_requests"] = .bool(true) }
+        let params: JSONValue = .object(object)
         Task {
             _ = try? await client.request(
                 "client.capabilities", params: params, timeout: Self.capabilitiesTimeout)
