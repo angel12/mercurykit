@@ -125,6 +125,12 @@ public actor HermesConnection {
     /// Survives reconnects; dropped when the session is closed or the
     /// backend answers `not_found` for it.
     var replayWatermarks: [String: Int] = [:]
+    /// The canonical session epoch each watermark counts in (frames'
+    /// `replay_epoch`), by session. Sent with the cursor (`client.hello`
+    /// `session_epochs`, `session.events.since` `replay_epoch`): a canonical
+    /// authority refuses to replay a cursor without it. Absent for legacy
+    /// sessions, which count in the `gateway.ready` process epoch.
+    var replaySessionEpochs: [String: String] = [:]
     /// When each watermark last advanced (a monotonic tick), so a hello
     /// sends the newest `ClientHelloLimits.maxSessions` cursors.
     private var replayWatermarkTicks: [String: Int] = [:]
@@ -571,7 +577,7 @@ public actor HermesConnection {
                     noteExecutionGeneration(generation, for: sessionID)
                 }
                 if let sessionID = event.sessionID, let seq = event.seq {
-                    noteReplayWatermark(seq, for: sessionID)
+                    noteReplayWatermark(seq, epoch: event.replayEpoch, for: sessionID)
                 }
                 if speaksSessionAuthority, let sessionID = event.sessionID,
                     event.type == GatewayEvent.Kind.sessionInfo || event.type == "session.updated"
@@ -660,6 +666,10 @@ public actor HermesConnection {
             }
             if !profiles.isEmpty { params["session_profiles"] = .object(profiles) }
         }
+        let epochs = watermarks.keys.reduce(into: [String: JSONValue]()) { epochs, id in
+            if let epoch = replaySessionEpochs[id] { epochs[id] = .string(epoch) }
+        }
+        if !epochs.isEmpty { params["session_epochs"] = .object(epochs) }
         let result: JSONValue
         do {
             result = try await client.request(
@@ -730,8 +740,14 @@ public actor HermesConnection {
     /// `MAX_HELLO_SESSIONS` (`canonical_hello.py`): more is refused whole.
     static let maxHelloSessions = 256
 
-    func noteReplayWatermark(_ seq: Int, for sessionID: String) {
-        replayWatermarks[sessionID] = max(replayWatermarks[sessionID] ?? 0, seq)
+    func noteReplayWatermark(_ seq: Int, epoch: String? = nil, for sessionID: String) {
+        if let epoch, adoptReplaySessionEpoch(epoch, for: sessionID) {
+            // A new session numbering: the old cursor counts in one that no
+            // longer exists, so this frame starts the cursor afresh.
+            replayWatermarks[sessionID] = seq
+        } else {
+            replayWatermarks[sessionID] = max(replayWatermarks[sessionID] ?? 0, seq)
+        }
         // A cached window is a snapshot ending at its `latest_seq`. A live
         // frame past it means the RPC would now return more, so the window
         // would report a stale tail as lossless. Frames at or below it
@@ -746,8 +762,24 @@ public actor HermesConnection {
 
     func forgetReplayWatermark(for sessionID: String) {
         replayWatermarks[sessionID] = nil
+        replaySessionEpochs[sessionID] = nil
         replayWatermarkTicks[sessionID] = nil
         helloReplays[sessionID] = nil
+    }
+
+    /// Hold `epoch` as `sessionID`'s replay numbering. True when it replaced
+    /// a different one: the session's cursor is then void, and so is a cached
+    /// hello window answered under another numbering.
+    @discardableResult
+    func adoptReplaySessionEpoch(_ epoch: String, for sessionID: String) -> Bool {
+        let previous = replaySessionEpochs[sessionID]
+        replaySessionEpochs[sessionID] = epoch
+        if let cached = helloReplays[sessionID], let windowEpoch = cached.batch.sessionEpoch,
+            windowEpoch != epoch
+        {
+            helloReplays[sessionID] = nil
+        }
+        return previous != nil && previous != epoch
     }
 
     /// The client identity as its own call once the socket is ready

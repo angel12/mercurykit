@@ -191,6 +191,12 @@ public struct SessionHandle: Sendable, Equatable {
     public var model: String?
     public var title: String?
     public var desktopContract: Int?
+    /// Canonical authority only: the session's own replay epoch, the
+    /// numbering its frames' `seq` count in. Nil from a legacy backend.
+    public var replayEpoch: String?
+    /// Canonical authority only: the session's newest `seq` the snapshot
+    /// reflects (`last_sequence`).
+    public var lastSequence: Int?
     public var raw: JSONValue
 
     public init?(result: JSONValue) {
@@ -210,6 +216,8 @@ public struct SessionHandle: Sendable, Equatable {
         self.title = info["title"]?.stringValue ?? result["title"]?.stringValue
         self.desktopContract = info["desktop_contract"]?.intValue
             ?? result["desktop_contract"]?.intValue
+        self.replayEpoch = result["replay_epoch"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        self.lastSequence = result["last_sequence"]?.intValue
         self.raw = result
     }
 

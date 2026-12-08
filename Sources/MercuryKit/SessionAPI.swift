@@ -148,6 +148,12 @@ extension HermesConnection {
             noteRevision(revision, for: handle.runtimeID)
         }
         if result["queue_held"] != nil { queueHoldSessions.insert(handle.runtimeID) }
+        if let epoch = handle.replayEpoch, adoptReplaySessionEpoch(epoch, for: handle.runtimeID) {
+            // The snapshot is the session as of `last_sequence` in its new
+            // numbering; the old cursor counted in another.
+            replayWatermarks[handle.runtimeID] = nil
+            if let last = handle.lastSequence { noteReplayWatermark(last, for: handle.runtimeID) }
+        }
         return handle
     }
 
@@ -842,14 +848,25 @@ extension HermesConnection {
 
     /// A window this socket's `client.hello` already answered for exactly
     /// this `lastSeen` is returned once in place of the RPC.
-    public func sessionEventsSince(sessionID: String, lastSeen: Int) async throws -> EventReplayBatch {
+    ///
+    /// On a canonical authority the cursor counts in the session's own epoch,
+    /// sent as `replay_epoch`: `replayEpoch` when given, else the one this
+    /// connection holds from the session's frames. Without one, none is sent
+    /// (a legacy backend refuses the key; never send the process epoch).
+    public func sessionEventsSince(
+        sessionID: String, lastSeen: Int, replayEpoch: String? = nil
+    ) async throws -> EventReplayBatch {
         if case .ready = phase, let cached = helloReplays.removeValue(forKey: sessionID),
             cached.lastSeen == lastSeen
         {
             return cached.batch
         }
-        let result = try await request("session.events.since", params: [
-            "session_id": .string(sessionID), "last_seen": .number(Double(lastSeen))])
+        var params: [String: JSONValue] = [
+            "session_id": .string(sessionID), "last_seen": .number(Double(lastSeen))]
+        if let epoch = replayEpoch ?? replaySessionEpochs[sessionID], !epoch.isEmpty {
+            params["replay_epoch"] = .string(epoch)
+        }
+        let result = try await request("session.events.since", params: .object(params))
         return EventReplayBatch(result: result)
     }
 
