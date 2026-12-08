@@ -229,6 +229,11 @@ public struct SessionHandle: Sendable, Equatable {
     /// `LiveSessionSnapshot.openRequests`).
     public var openRequests: [ServerRequest]? { ServerRequest.openRequests(in: raw) }
 
+    /// `info.usage` of a resume or `session.info` snapshot (`snapshot_usage`,
+    /// `gateway/session_usage.py:357-377`), so a reopened chat starts with
+    /// its prompt-cache deadline. Nil when absent.
+    public var snapshotUsage: UsageTick? { UsageTick(usage: raw["info"]?["usage"]) }
+
     /// `{id, slug, name, primary_path?}` — the project `session.info`
     /// reports for the session's cwd (`_project_info_for_cwd`).
     public struct ProjectRef: Sendable, Equatable {
@@ -276,6 +281,13 @@ public struct SessionUsage: Sendable, Equatable {
     /// 0–100, already clamped server-side.
     public var contextPercent: Int?
     public var activeSubagents: Int?
+    /// `cache_warm_until` (epoch seconds): until when the session's prompt
+    /// cache stays warm (`agent/prompt_cache_clock.py`). `0` decodes as the
+    /// epoch, which is always past: the next request rewrites the prefix.
+    /// Nil when absent (no known window).
+    public var cacheWarmUntil: Date?
+    /// `cache_hit_pct`, 0–100: the share of prompt tokens read from cache.
+    public var cacheHitPercent: Int?
 
     public init?(json: JSONValue) {
         guard case .object = json else { return nil }
@@ -286,6 +298,9 @@ public struct SessionUsage: Sendable, Equatable {
         self.contextMax = json["context_max"]?.intValue
         self.contextPercent = json["context_percent"]?.intValue
         self.activeSubagents = json["active_subagents"]?.intValue
+        self.cacheWarmUntil = json["cache_warm_until"]?.doubleValue
+            .map(Date.init(timeIntervalSince1970:))
+        self.cacheHitPercent = json["cache_hit_pct"]?.intValue
     }
 }
 

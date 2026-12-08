@@ -753,6 +753,13 @@ public struct TurnUsage: Sendable, Equatable {
     public var contextUsed: Int?
     public var contextMax: Int?
     public var contextPercent: Int?
+    /// `cache_warm_until` (epoch seconds): until when the session's prompt
+    /// cache stays warm (`agent/prompt_cache_clock.py`). `0` decodes as the
+    /// epoch, which is always past: the next request rewrites the prefix.
+    /// Nil when absent (no known window).
+    public var cacheWarmUntil: Date?
+    /// `cache_hit_pct`, 0–100: the share of prompt tokens read from cache.
+    public var cacheHitPercent: Int?
 
     public init?(json: JSONValue?) {
         guard let json, json.objectValue != nil else { return nil }
@@ -764,5 +771,8 @@ public struct TurnUsage: Sendable, Equatable {
         self.contextUsed = json["context_used"]?.intValue
         self.contextMax = json["context_max"]?.intValue
         self.contextPercent = json["context_percent"]?.intValue
+        self.cacheWarmUntil = json["cache_warm_until"]?.doubleValue
+            .map(Date.init(timeIntervalSince1970:))
+        self.cacheHitPercent = json["cache_hit_pct"]?.intValue
     }
 }
