@@ -358,6 +358,11 @@ public struct TranscriptMessage: Sendable, Equatable, Identifiable {
     /// `codex_message_items` in `raw` instead.
     public var commentary: [String] = []
     public var displayKind: String?
+    /// `display_metadata`: renderer-only data the backend stores beside the
+    /// row (notice text, plugin card, completion note, reactions). Decoded
+    /// object; an older store's JSON-encoded string is decoded too. Nil when
+    /// absent or not an object.
+    public var displayMetadata: JSONValue?
     public var timestamp: Date?
     public var raw: JSONValue
 
@@ -367,6 +372,15 @@ public struct TranscriptMessage: Sendable, Equatable, Identifiable {
         if let rowID { return "row-\(rowID)" }
         let stamp = timestamp?.timeIntervalSince1970 ?? 0
         return "ephemeral-\(role)-\(stamp)-\(text.hashValue)"
+    }
+
+    /// `display_metadata.display_text`: what a backend notice row shows in
+    /// place of its model-facing `content`. Nil when absent or blank.
+    public var noticeText: String? {
+        guard let text = displayMetadata?["display_text"]?.stringValue,
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return text
     }
 
     public init?(json: JSONValue) {
@@ -394,6 +408,15 @@ public struct TranscriptMessage: Sendable, Equatable, Identifiable {
         self.toolCalls = json["tool_calls"]?.arrayValue?.compactMap(ToolCallRef.init(json:)) ?? []
         self.commentary = json["display_commentary"]?.arrayValue?.compactMap(\.stringValue) ?? []
         self.displayKind = json["display_kind"]?.stringValue
+        switch json["display_metadata"] {
+        case .object?:
+            self.displayMetadata = json["display_metadata"]
+        case .string(let encoded)?:
+            let decoded = try? JSONDecoder().decode(JSONValue.self, from: Data(encoded.utf8))
+            self.displayMetadata = decoded?.objectValue != nil ? decoded : nil
+        default:
+            self.displayMetadata = nil
+        }
         if let epoch = json["timestamp"]?.doubleValue {
             self.timestamp = Date(timeIntervalSince1970: epoch)
         }
