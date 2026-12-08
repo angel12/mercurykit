@@ -668,8 +668,13 @@ public actor HermesConnection {
             return nil
         } catch {
             let reason = (error as? HermesError)?.errorDescription ?? "\(error)"
-            Self.logger.info(
-                "client.hello refused (\(reason, privacy: .public)); advertising with client.capabilities")
+            if case HermesError.rpcError = error {
+                Self.logger.info(
+                    "client.hello refused (\(reason, privacy: .public)); advertising with client.capabilities")
+            } else {
+                Self.logger.error(
+                    "client.hello failed (\(reason, privacy: .public)); advertising with client.capabilities if the socket survived")
+            }
             guard ownsSupervisor(lifetime), await client.state == .ready else { return nil }
             return await advertiseServerRequests(on: client)
         }
@@ -723,6 +728,14 @@ public actor HermesConnection {
 
     func noteReplayWatermark(_ seq: Int, for sessionID: String) {
         replayWatermarks[sessionID] = max(replayWatermarks[sessionID] ?? 0, seq)
+        // A cached window is a snapshot ending at its `latest_seq`. A live
+        // frame past it means the RPC would now return more, so the window
+        // would report a stale tail as lossless. Frames at or below it
+        // (buffered between subscribing and the hello answer) are
+        // duplicates the app dedupes, and keep it.
+        if let cached = helloReplays[sessionID], seq > (cached.batch.latestSeq ?? 0) {
+            helloReplays[sessionID] = nil
+        }
         replayWatermarkClock += 1
         replayWatermarkTicks[sessionID] = replayWatermarkClock
     }

@@ -111,9 +111,12 @@ struct ClientHelloTests {
     }
 
     @Test func noHelloWhenServerRequestsDisabled() async throws {
-        let (server, connection) = try await connect(policy: .disabled)
+        // The identity call follows ready on this branch, so once it has
+        // arrived any hello would already have been sent.
+        let (server, connection) = try await connect(
+            policy: .disabled, identity: ClientIdentity(name: "mercury-chat"))
         defer { server.stop() }
-        try await Task.sleep(for: .milliseconds(100))
+        #expect(await transportEventually { frames(server, "client.capabilities").contains { $0["client"] != nil } })
         #expect(!server.receivedMethods.contains("client.hello"))
         await connection.stop()
     }
@@ -151,6 +154,41 @@ struct ClientHelloTests {
 
         _ = try await connection.sessionEventsSince(sessionID: "s1", lastSeen: 5)
         #expect(frames(server, "session.events.since").count == 1)
+        await connection.stop()
+    }
+
+    @Test func liveFramePastTheWindowRetiresIt() async throws {
+        let window =
+            #"{"capabilities_result":{"server_requests":[]},"per_session_replay":[{"session_id":"s1","events":[],"latest_seq":5,"truncated":false,"epoch":"ep","count":0,"open_requests":null,"error":null}],"open_requests":[]}"#
+        let (server, connection) = try await connect(reply: { method, nth in
+            switch method {
+            case "client.hello": return nth == 1 ? Self.emptyHello : window
+            case "session.events.since":
+                return #"{"events":[],"latest_seq":6,"truncated":false,"epoch":"ep","count":0}"#
+            default: return "{}"
+            }
+        })
+        defer { server.stop() }
+        server.send(
+            #"{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s1","seq":5,"payload":{}}}"#
+        )
+        #expect(await transportEventually { await connection.replayWatermarks["s1"] == 5 })
+        server.dropConnections()
+        #expect(
+            await transportEventually(timeout: 15) {
+                await connection.phase == .ready(isReconnect: true)
+            })
+        #expect(await connection.helloReplays["s1"] != nil)
+        // A duplicate at the window's tail keeps it; a frame past it retires it.
+        await connection.noteReplayWatermark(5, for: "s1")
+        #expect(await connection.helloReplays["s1"] != nil)
+        server.send(
+            #"{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s1","seq":6,"payload":{}}}"#
+        )
+        #expect(await transportEventually { await connection.replayWatermarks["s1"] == 6 })
+        let batch = try await connection.sessionEventsSince(sessionID: "s1", lastSeen: 5)
+        #expect(frames(server, "session.events.since").count == 1)
+        #expect(batch.latestSeq == 6)
         await connection.stop()
     }
 
