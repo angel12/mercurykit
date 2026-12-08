@@ -147,6 +147,7 @@ extension HermesConnection {
         if let revision = result["revision"]?.intValue {
             noteRevision(revision, for: handle.runtimeID)
         }
+        if result["queue_held"] != nil { queueHoldSessions.insert(handle.runtimeID) }
         return handle
     }
 
@@ -397,15 +398,21 @@ extension HermesConnection {
     ///
     /// A session authority fences it by `execution_generation`: the newest
     /// one this connection has seen for the session goes with it.
-    public func interruptSession(sessionID: String) async throws {
+    ///
+    /// `holdQueue` also holds the session's queue so Stop doesn't start the
+    /// next queued prompt (`resumeQueue` releases it). It is sent only when
+    /// the owner has reported `queue_held` for the session
+    /// (`supportsQueueHold`); otherwise it is dropped.
+    public func interruptSession(sessionID: String, holdQueue: Bool = false) async throws {
         if speaksSessionAuthority {
             guard let generation = executionGenerations[sessionID] else {
                 throw HermesError.malformedResponse(
                     "no execution_generation known for \(sessionID); cannot interrupt")
             }
-            let handle = try await request(
-                "session.interrupt",
-                params: AuthorityWire.interruptParams(sessionID: sessionID, generation: generation))
+            var params = AuthorityWire.interruptParams(sessionID: sessionID, generation: generation)
+                .objectValue ?? [:]
+            if holdQueue && supportsQueueHold(sessionID: sessionID) { params["hold_queue"] = true }
+            let handle = try await request("session.interrupt", params: .object(params))
             if let next = handle["execution_generation"]?.intValue {
                 noteExecutionGeneration(next, for: sessionID)
             }

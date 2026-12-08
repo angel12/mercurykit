@@ -51,6 +51,9 @@ public struct QueuedPrompt: Sendable, Equatable, Identifiable {
     public var steering: Bool
     /// The turn generation an `unknown` row was lost in (`prompt.resolve_unknown`).
     public var executionGeneration: Int?
+    /// An internal row (`display_kind: "hidden"`) the owner queued on the
+    /// session's behalf; it has no user-visible text to list.
+    public var isHidden: Bool
     public var id: String { admissionID }
 
     public init?(row: JSONValue) {
@@ -65,6 +68,7 @@ public struct QueuedPrompt: Sendable, Equatable, Identifiable {
             (row["controls"]?.arrayValue ?? []).compactMap { $0.stringValue.flatMap(Control.init) })
         steering = row["steering"]?.boolValue ?? false
         executionGeneration = row["execution_generation"]?.intValue
+        isHidden = row["display_kind"]?.stringValue == "hidden"
     }
 
     /// The queue a `session.info` payload or snapshot carries, oldest first;
@@ -73,6 +77,13 @@ public struct QueuedPrompt: Sendable, Equatable, Identifiable {
     public static func list(from payload: JSONValue) -> [QueuedPrompt]? {
         guard let rows = payload["pending"]?.arrayValue else { return nil }
         return rows.compactMap(QueuedPrompt.init(row:)).sorted { $0.sequence < $1.sequence }
+    }
+
+    /// Whether the owner is holding the queue (Stop with `hold_queue`), from
+    /// a `session.info` payload or snapshot; nil when it reports no such key
+    /// (an owner that has no holds).
+    public static func queueHeld(from payload: JSONValue) -> Bool? {
+        payload["queue_held"]?.boolValue
     }
 }
 
@@ -136,6 +147,16 @@ extension HermesConnection {
             "prompt.steer_queued",
             params: ["session_id": .string(sessionID), "admission_id": .string(admissionID)])
         return AdmissionReceipt(result: result, admissionID: admissionID)
+    }
+
+    /// `prompt.resume_queue` — release a queue held by Stop so it runs again.
+    public func resumeQueue(sessionID: String) async throws {
+        try requireAuthority("prompt.resume_queue")
+        let result = try await request(
+            "prompt.resume_queue", params: ["session_id": .string(sessionID)])
+        if let next = result["execution_generation"]?.intValue {
+            noteExecutionGeneration(next, for: sessionID)
+        }
     }
 
     /// `prompt.receipt` for an admission this client submitted or controls.

@@ -100,6 +100,9 @@ public actor HermesConnection {
     /// (create/resume/submit results and event frames), which
     /// `session.interrupt` is fenced by.
     var executionGenerations: [String: Int] = [:]
+    /// Sessions whose owner has reported a `queue_held` key: it understands
+    /// `hold_queue` on `session.interrupt`. Reset per socket.
+    var queueHoldSessions: Set<String> = []
     /// Session authority: the newest `revision` seen per session (snapshots,
     /// `session.info`, `session.updated` and mutate receipts), which
     /// `session.mutate` must present as `expected_revision`. Turns bump it
@@ -289,6 +292,7 @@ public actor HermesConnection {
         // _PROFILE_IMPLICIT verbs that name a session
         "session.info", "session.resume", "session.detach", "prompt.submit", "prompt.receipt",
         "prompt.cancel", "prompt.resolve_unknown", "prompt.steer_queued", "prompt.replace_queued",
+        "prompt.resume_queue",
         "session.interrupt", "session.events.since", "session.mutate", "session.stats",
         "approval.respond", "clarify.respond",
         // canonical contracts declaring profile
@@ -375,6 +379,10 @@ public actor HermesConnection {
     /// landed on a v0.23+ gateway listener and this connection adopts it. The
     /// shared queue (`QueuedPrompt`, `cancelQueued`, …) exists only then.
     public var isSessionAuthority: Bool { speaksSessionAuthority }
+
+    /// Whether the session's owner reported `queue_held`, so Stop may send
+    /// `hold_queue` (never sent to an owner that hasn't advertised it).
+    public func supportsQueueHold(sessionID: String) -> Bool { queueHoldSessions.contains(sessionID) }
 
     // MARK: Supervisor
 
@@ -502,6 +510,7 @@ public actor HermesConnection {
                 speaksSessionAuthority = adoptsSessionAuthority && authority
                 authoritySubscriptions = [:]
                 executionGenerations = [:]
+                queueHoldSessions = []
                 sessionRevisions = [:]
                 serverRequestMethods = methods
                 failedDials = 0
@@ -515,6 +524,7 @@ public actor HermesConnection {
                 speaksSessionAuthority = adoptsSessionAuthority && authority
                 authoritySubscriptions = [:]
                 executionGenerations = [:]
+                queueHoldSessions = []
                 sessionRevisions = [:]
                 failedDials = 0
                 failingSince = nil
@@ -542,6 +552,7 @@ public actor HermesConnection {
                     if let generation = event.payload["execution_generation"]?.intValue {
                         noteExecutionGeneration(generation, for: sessionID)
                     }
+                    if event.payload["queue_held"] != nil { queueHoldSessions.insert(sessionID) }
                 }
                 publish(.event(event))
             }
