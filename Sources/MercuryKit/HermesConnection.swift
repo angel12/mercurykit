@@ -693,7 +693,7 @@ public actor HermesConnection {
     /// backend answered `not_found` for is gone: its cursor is dropped, as
     /// the per-session path does. Any other refusal keeps the cursor for the
     /// next reconnect and caches nothing, so the RPC asks again.
-    private func absorbHelloReplay(_ result: JSONValue, asked watermarks: [String: Int]) {
+    func absorbHelloReplay(_ result: JSONValue, asked watermarks: [String: Int]) {
         let openField = result["open_requests"]
         for entry in result["per_session_replay"]?.arrayValue ?? [] {
             guard let sessionID = entry["session_id"]?.stringValue else { continue }
@@ -712,7 +712,11 @@ public actor HermesConnection {
             } else {
                 window["open_requests"] = .array([])
             }
-            helloReplays[sessionID] = (lastSeen, EventReplayBatch(result: .object(window)))
+            let batch = EventReplayBatch(result: .object(window))
+            // A live frame already past the window's tail (the same rule as
+            // `noteReplayWatermark`) makes it stale before it is cached.
+            guard (replayWatermarks[sessionID] ?? 0) <= (batch.latestSeq ?? 0) else { continue }
+            helloReplays[sessionID] = (lastSeen, batch)
         }
     }
 

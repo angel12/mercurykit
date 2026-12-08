@@ -192,6 +192,26 @@ struct ClientHelloTests {
         await connection.stop()
     }
 
+    @Test func windowAlreadyPassedIsNotCached() async {
+        let connection = HermesConnection(
+            endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:1")!), token: nil)
+        let result: JSONValue = [
+            "per_session_replay": [
+                ["session_id": "s1", "events": [], "latest_seq": 5, "truncated": false,
+                 "epoch": "ep", "count": 0, "open_requests": nil, "error": nil],
+                ["session_id": "s2", "events": [], "latest_seq": 5, "truncated": false,
+                 "epoch": "ep", "count": 0, "open_requests": nil, "error": nil],
+            ],
+            "open_requests": [],
+        ]
+        await connection.noteReplayWatermark(9, for: "s1")
+        await connection.noteReplayWatermark(5, for: "s2")
+        await connection.absorbHelloReplay(result, asked: ["s1": 5, "s2": 5])
+        let replays = await connection.helloReplays
+        #expect(replays["s1"] == nil)
+        #expect(replays["s2"]?.lastSeen == 5)
+    }
+
     @Test func notFoundDropsTheCursor() async throws {
         let gone =
             #"{"capabilities_result":{"server_requests":[]},"per_session_replay":[{"session_id":"s1","events":[],"latest_seq":0,"truncated":false,"epoch":"","count":0,"open_requests":null,"error":"not_found"}],"open_requests":[]}"#
