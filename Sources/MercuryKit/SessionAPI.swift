@@ -431,6 +431,8 @@ extension HermesConnection {
     /// `detached: true`. The session itself stays the owner's to keep.
     @discardableResult
     public func closeSession(sessionID: String) async -> SessionCloseOutcome {
+        // Leaving the session: nothing will ask to replay it again.
+        forgetReplayWatermark(for: sessionID)
         if speaksSessionAuthority { return await detachSession(sessionID: sessionID) }
         do {
             let result = try await request(
@@ -838,7 +840,14 @@ extension HermesConnection {
     /// Compatibility spelling; replay validation is shared with Voice.
     public typealias EventReplayPage = EventReplayBatch
 
+    /// A window this socket's `client.hello` already answered for exactly
+    /// this `lastSeen` is returned once in place of the RPC.
     public func sessionEventsSince(sessionID: String, lastSeen: Int) async throws -> EventReplayBatch {
+        if case .ready = phase, let cached = helloReplays.removeValue(forKey: sessionID),
+            cached.lastSeen == lastSeen
+        {
+            return cached.batch
+        }
         let result = try await request("session.events.since", params: [
             "session_id": .string(sessionID), "last_seen": .number(Double(lastSeen))])
         return EventReplayBatch(result: result)

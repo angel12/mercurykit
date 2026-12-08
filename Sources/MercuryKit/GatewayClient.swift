@@ -6,6 +6,7 @@ public protocol GatewayDialing: Actor {
     var state: GatewayClient.State { get }
     var replayEpoch: String? { get }
     var sessionAuthority: Bool { get }
+    var resumedHandshake: Bool { get }
     func setBackendCountsDeclines(_ counts: Bool)
     var closeCause: GatewayClient.CloseCause { get }
     func connect(timeout: TimeInterval) async throws
@@ -19,6 +20,7 @@ public protocol GatewayDialing: Actor {
 public extension GatewayDialing {
     var replayEpoch: String? { nil }
     var sessionAuthority: Bool { false }
+    var resumedHandshake: Bool { false }
     var closeCause: GatewayClient.CloseCause { .other }
     func setBackendCountsDeclines(_ counts: Bool) {}
 }
@@ -108,6 +110,10 @@ public actor GatewayClient: GatewayDialing {
     /// canonical `hermes-gateway-v1` wire (`AuthorityWire`). Always false
     /// against standalone `hermes serve`.
     public private(set) var sessionAuthority = false
+    /// This socket's `gateway.ready` said `resumed_handshake: true` (hermes
+    /// v1.0): it serves `client.hello`, the post-upgrade handshake folded
+    /// into one round trip (`tui_gateway/contracts/canonical_hello.py`).
+    public private(set) var resumedHandshake = false
 
     /// This socket's backend counts a 4404 as one client abstaining rather
     /// than as the answer (`client.capabilities` → `declines_not_shown`,
@@ -508,6 +514,7 @@ public actor GatewayClient: GatewayDialing {
                 // mismatch on session.events.since means the backend restarted.
                 replayEpoch = event.payload["replay_epoch"]?.stringValue
                 sessionAuthority = event.payload["session_authority"]?.boolValue == true
+                resumedHandshake = event.payload["resumed_handshake"]?.boolValue == true
                 if state == .connecting {
                     state = .ready
                     for cont in readyWaiters { cont.resume() }

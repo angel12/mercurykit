@@ -73,6 +73,10 @@ public actor HermesConnection {
     /// Voice's engine host both turn it on. A socket whose `gateway.ready`
     /// lacks the flag stays on the legacy wire either way.
     public nonisolated let adoptsSessionAuthority: Bool
+    /// Declared to the backend after every socket's handshake as its own
+    /// `client.capabilities {client}` call (see `ClientIdentity`). Nil sends
+    /// nothing.
+    public nonisolated let clientIdentity: ClientIdentity?
     /// The server→client request methods the backend said it may send, from
     /// the current socket's `client.capabilities` reply. Nil while not
     /// ready, when the policy is disabled, or when the advertisement failed
@@ -116,6 +120,19 @@ public actor HermesConnection {
     /// `request` stamps it (see `profileScopedMethods`). Unlike the maps
     /// above it survives reconnects: a session's profile never changes.
     var sessionProfiles: [String: String] = [:]
+    /// The newest event `seq` seen per session (by the session id events
+    /// carry), the cursors `client.hello` asks the backend to replay from.
+    /// Survives reconnects; dropped when the session is closed or the
+    /// backend answers `not_found` for it.
+    var replayWatermarks: [String: Int] = [:]
+    /// When each watermark last advanced (a monotonic tick), so a hello
+    /// sends the newest `ClientHelloLimits.maxSessions` cursors.
+    private var replayWatermarkTicks: [String: Int] = [:]
+    private var replayWatermarkClock = 0
+    /// This socket's `client.hello` replay windows, by session: the
+    /// `session.events.since` answer for `lastSeen`, served once by
+    /// `sessionEventsSince` in place of the RPC. Cleared per socket.
+    var helloReplays: [String: (lastSeen: Int, batch: EventReplayBatch)] = [:]
     private var reconnectPoke: CheckedContinuation<Void, Never>?
     private var backoffTimer: Task<Void, Never>?
     private var subscribers: [UUID: AsyncStream<Update>.Continuation] = [:]
@@ -143,10 +160,12 @@ public actor HermesConnection {
     public init(endpoint: ServerEndpoint, authenticator: HermesAuthenticator,
                 reconnectPolicy: ReconnectPolicy = .chat,
                 serverRequestPolicy: ServerRequestPolicy = .disabled,
-                adoptsSessionAuthority: Bool = false) {
+                adoptsSessionAuthority: Bool = false,
+                clientIdentity: ClientIdentity? = nil) {
         self.init(endpoint: endpoint, authenticator: authenticator,
                   reconnectPolicy: reconnectPolicy, serverRequestPolicy: serverRequestPolicy,
                   adoptsSessionAuthority: adoptsSessionAuthority,
+                  clientIdentity: clientIdentity,
                   supervisorCheckpoint: nil)
     }
 
@@ -156,6 +175,7 @@ public actor HermesConnection {
          reconnectPolicy: ReconnectPolicy = .chat,
          serverRequestPolicy: ServerRequestPolicy = .disabled,
          adoptsSessionAuthority: Bool = false,
+         clientIdentity: ClientIdentity? = nil,
          supervisorCheckpoint: (@Sendable (SupervisorCheckpoint) async -> Void)?,
          backoffDelay: TimeInterval? = nil,
          now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -166,6 +186,7 @@ public actor HermesConnection {
         self.reconnectPolicy = reconnectPolicy
         self.serverRequestPolicy = serverRequestPolicy
         self.adoptsSessionAuthority = adoptsSessionAuthority
+        self.clientIdentity = clientIdentity
         self.now = now
         self.sleeper = sleeper
         self.makeClient = makeClient ?? {
@@ -189,13 +210,15 @@ public actor HermesConnection {
 
     public init(endpoint: ServerEndpoint, token: String?, reconnectPolicy: ReconnectPolicy = .chat,
                 serverRequestPolicy: ServerRequestPolicy = .disabled,
-                adoptsSessionAuthority: Bool = false) {
+                adoptsSessionAuthority: Bool = false,
+                clientIdentity: ClientIdentity? = nil) {
         self.init(endpoint: endpoint,
                   authenticator: HermesAuthenticator(endpoint: endpoint,
                       credentials: token.map { .sessionToken($0) }),
                   reconnectPolicy: reconnectPolicy,
                   serverRequestPolicy: serverRequestPolicy,
-                  adoptsSessionAuthority: adoptsSessionAuthority)
+                  adoptsSessionAuthority: adoptsSessionAuthority,
+                  clientIdentity: clientIdentity)
     }
 
     // MARK: Subscriptions
@@ -472,7 +495,8 @@ public actor HermesConnection {
                 // registered yet, and the server may push while we wait.
                 events = await client.events()
                 if let supervisorCheckpoint { await supervisorCheckpoint(.eventsSubscribed) }
-                let methods = await advertiseServerRequests(on: client)
+                let methods = await handshake(
+                    on: client, speaksAuthority: adoptsSessionAuthority && authority, lifetime: lifetime)
                 if let supervisorCheckpoint { await supervisorCheckpoint(.capabilitiesAnswered) }
                 if !ownsSupervisor(lifetime) {
                     await client.close(reason: "stopped")
@@ -518,6 +542,7 @@ public actor HermesConnection {
                 attempt = 0
                 publish(.phase(.ready(isReconnect: everConnected)))
                 everConnected = true
+                announceIdentity(on: client)
             } else {
                 gateway = client
                 sendsVoiceTurn = true
@@ -526,11 +551,13 @@ public actor HermesConnection {
                 executionGenerations = [:]
                 queueHoldSessions = []
                 sessionRevisions = [:]
+                helloReplays = [:]
                 failedDials = 0
                 failingSince = nil
                 attempt = 0
                 publish(.phase(.ready(isReconnect: everConnected)))
                 everConnected = true
+                announceIdentity(on: client)
                 events = await client.events()
                 if let supervisorCheckpoint { await supervisorCheckpoint(.eventsSubscribed) }
             }
@@ -542,6 +569,9 @@ public actor HermesConnection {
                 if !ownsSupervisor(lifetime) { break }
                 if let sessionID = event.sessionID, let generation = event.executionGeneration {
                     noteExecutionGeneration(generation, for: sessionID)
+                }
+                if let sessionID = event.sessionID, let seq = event.seq {
+                    noteReplayWatermark(seq, for: sessionID)
                 }
                 if speaksSessionAuthority, let sessionID = event.sessionID,
                     event.type == GatewayEvent.Kind.sessionInfo || event.type == "session.updated"
@@ -600,6 +630,128 @@ public actor HermesConnection {
         }
     }
 
+    /// The server-requests handshake of a fresh socket. A socket whose
+    /// `gateway.ready` advertised `resumed_handshake` opens with
+    /// `client.hello`, which advertises the same capabilities and batches
+    /// every watermarked session's replay window into one answer; any other
+    /// socket, or one whose hello is refused, gets the
+    /// `client.capabilities` advertisement on the same socket (never a
+    /// redial), as the shared TS client does. Returns what
+    /// `advertiseServerRequests` returns.
+    private func handshake(
+        on client: any GatewayDialing, speaksAuthority: Bool, lifetime: UUID
+    ) async -> Set<String>? {
+        guard ownsSupervisor(lifetime) else { return nil }
+        // A window belongs to the socket that answered it.
+        helloReplays = [:]
+        guard await client.resumedHandshake else { return await advertiseServerRequests(on: client) }
+        guard ownsSupervisor(lifetime) else { return nil }
+        let watermarks = helloWatermarks()
+        var params: [String: JSONValue] = [
+            "capabilities": .object(["server_requests": .bool(true)]),
+            "watermarks": .object(watermarks.mapValues { .number(Double($0)) }),
+        ]
+        // As `session.events.since` is stamped (`stampingProfile`): a window
+        // for a sibling profile's session on a shared socket is answered by
+        // that profile's authority only when the session names it.
+        if speaksAuthority {
+            let profiles = watermarks.keys.reduce(into: [String: JSONValue]()) { profiles, id in
+                if let profile = sessionProfiles[id] { profiles[id] = .string(profile) }
+            }
+            if !profiles.isEmpty { params["session_profiles"] = .object(profiles) }
+        }
+        let result: JSONValue
+        do {
+            result = try await client.request(
+                "client.hello", params: .object(params), timeout: Self.capabilitiesTimeout)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            let reason = (error as? HermesError)?.errorDescription ?? "\(error)"
+            Self.logger.info(
+                "client.hello refused (\(reason, privacy: .public)); advertising with client.capabilities")
+            guard ownsSupervisor(lifetime), await client.state == .ready else { return nil }
+            return await advertiseServerRequests(on: client)
+        }
+        guard ownsSupervisor(lifetime) else { return nil }
+        let methods = await applyCapabilities(
+            result["capabilities_result"] ?? .object([:]), on: client)
+        guard ownsSupervisor(lifetime) else { return nil }
+        absorbHelloReplay(result, asked: watermarks)
+        return methods
+    }
+
+    /// Cache each answered window for `sessionEventsSince`, exactly as that
+    /// RPC would have returned it. Upstream clears each window's own
+    /// `open_requests` and carries the deduped union at the top level, so a
+    /// window gets back the requests naming its session. A session the
+    /// backend answered `not_found` for is gone: its cursor is dropped, as
+    /// the per-session path does. Any other refusal keeps the cursor for the
+    /// next reconnect and caches nothing, so the RPC asks again.
+    private func absorbHelloReplay(_ result: JSONValue, asked watermarks: [String: Int]) {
+        let openField = result["open_requests"]
+        for entry in result["per_session_replay"]?.arrayValue ?? [] {
+            guard let sessionID = entry["session_id"]?.stringValue else { continue }
+            if let error = entry["error"]?.stringValue {
+                if error == "not_found" { forgetReplayWatermark(for: sessionID) }
+                continue
+            }
+            guard let lastSeen = watermarks[sessionID], var window = entry.objectValue else { continue }
+            if let requests = openField?.arrayValue {
+                window["open_requests"] = .array(
+                    requests.filter { $0["params"]?["session_id"]?.stringValue == sessionID })
+            } else if let openField {
+                // Unreadable: pass it through so the batch reads malformed
+                // and the app refreshes instead of trusting it.
+                window["open_requests"] = openField
+            } else {
+                window["open_requests"] = .array([])
+            }
+            helloReplays[sessionID] = (lastSeen, EventReplayBatch(result: .object(window)))
+        }
+    }
+
+    /// At most `maxHelloSessions` cursors, the most recently advanced.
+    private func helloWatermarks() -> [String: Int] {
+        guard replayWatermarks.count > Self.maxHelloSessions else { return replayWatermarks }
+        let newest = replayWatermarkTicks.sorted { $0.value > $1.value }.prefix(Self.maxHelloSessions)
+        return newest.reduce(into: [:]) { kept, entry in kept[entry.key] = replayWatermarks[entry.key] }
+    }
+
+    /// `MAX_HELLO_SESSIONS` (`canonical_hello.py`): more is refused whole.
+    static let maxHelloSessions = 256
+
+    func noteReplayWatermark(_ seq: Int, for sessionID: String) {
+        replayWatermarks[sessionID] = max(replayWatermarks[sessionID] ?? 0, seq)
+        replayWatermarkClock += 1
+        replayWatermarkTicks[sessionID] = replayWatermarkClock
+    }
+
+    func forgetReplayWatermark(for sessionID: String) {
+        replayWatermarks[sessionID] = nil
+        replayWatermarkTicks[sessionID] = nil
+        helloReplays[sessionID] = nil
+    }
+
+    /// The client identity as its own call once the socket is ready
+    /// (upstream: "sent as its own call", so an older backend refuses only
+    /// it). Fire-and-forget; a failure is ignored.
+    private func announceIdentity(on client: any GatewayDialing) {
+        guard let clientIdentity else { return }
+        let params: JSONValue = .object(["client": clientIdentity.wire])
+        Task {
+            _ = try? await client.request(
+                "client.capabilities", params: params, timeout: Self.capabilitiesTimeout)
+        }
+    }
+
+    /// Record what a `client.capabilities` result (or `client.hello`'s
+    /// `capabilities_result`) says this backend may send and keeps.
+    private func applyCapabilities(_ result: JSONValue, on client: any GatewayDialing) async -> Set<String> {
+        await client.setBackendCountsDeclines(result["declines_not_shown"]?.boolValue == true)
+        return Set(result["server_requests"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+    }
+
     /// `client.capabilities {server_requests: true}` on a fresh socket.
     /// Returns the methods the backend may send, or nil when it did not
     /// accept the advertisement. Never throws: a contract-6 backend answers
@@ -610,9 +762,7 @@ public actor HermesConnection {
             let result = try await client.request(
                 "client.capabilities", params: .object(["server_requests": .bool(true)]),
                 timeout: Self.capabilitiesTimeout)
-            await client.setBackendCountsDeclines(
-                result["declines_not_shown"]?.boolValue == true)
-            return Set(result["server_requests"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+            return await applyCapabilities(result, on: client)
         } catch is CancellationError {
             // stop() cancelled the supervisor; the caller sees it next.
         } catch HermesError.rpcError(let code, _, _) where code == HermesError.RPCCode.methodNotFound {
