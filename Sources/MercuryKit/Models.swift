@@ -401,6 +401,9 @@ public struct TranscriptPage: Sendable, Equatable {
     public var limit: Int?
     public var offset: Int?
     public var returned: Int?
+    /// Latest-order pages only; nil when the server omits them.
+    public var hasMore: Bool?
+    public var nextCursor: String?
 
     public init(json: JSONValue) {
         self.sessionID = json["session_id"]?.stringValue
@@ -410,6 +413,8 @@ public struct TranscriptPage: Sendable, Equatable {
         self.limit = pagination?["limit"]?.intValue
         self.offset = pagination?["offset"]?.intValue
         self.returned = pagination?["returned"]?.intValue
+        self.hasMore = pagination?["has_more"]?.boolValue
+        self.nextCursor = pagination?["next_cursor"]?.stringValue
     }
 }
 

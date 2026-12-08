@@ -128,7 +128,9 @@ public struct HermesRESTClient: Sendable {
     /// applies ONLY when `limit` is omitted; an explicit `limit` with no
     /// `order` anchors at the *oldest* rows. Chat views must pass
     /// `order: "latest"` explicitly and page older history with growing
-    /// offsets (latest-relative, chronological within each page). Pass the
+    /// offsets (latest-relative, chronological within each page), or follow
+    /// `TranscriptPage.nextCursor` via `beforeCursor` (latest order only; the
+    /// offset is then omitted). Pass the
     /// session's owning `profile` so cross-profile rows resolve against the
     /// right state DB.
     public func sessionMessages(
@@ -136,11 +138,18 @@ public struct HermesRESTClient: Sendable {
         limit: Int? = nil,
         offset: Int = 0,
         order: String? = nil,
+        beforeCursor: String? = nil,
         profile: String? = nil
     ) async throws -> TranscriptPage {
         var query: [URLQueryItem] = []
         if let limit { query.append(URLQueryItem(name: "limit", value: String(limit))) }
-        if offset > 0 { query.append(URLQueryItem(name: "offset", value: String(offset))) }
+        // The server 400s on `before_cursor` combined with offset > 0, so a
+        // cursor replaces the offset rather than adding to it.
+        if let beforeCursor {
+            query.append(URLQueryItem(name: "before_cursor", value: beforeCursor))
+        } else if offset > 0 {
+            query.append(URLQueryItem(name: "offset", value: String(offset)))
+        }
         if let order { query.append(URLQueryItem(name: "order", value: order)) }
         query.append(contentsOf: profileQuery(profile))
         let json = try await get(
