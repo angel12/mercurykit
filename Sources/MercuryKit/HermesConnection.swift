@@ -726,6 +726,12 @@ public actor HermesConnection {
             // A live frame already past the window's tail (the same rule as
             // `noteReplayWatermark`) makes it stale before it is cached.
             guard (replayWatermarks[sessionID] ?? 0) <= (batch.latestSeq ?? 0) else { continue }
+            // Seqs of another numbering than the held one prove nothing.
+            if let held = replaySessionEpochs[sessionID], let windowEpoch = batch.sessionEpoch,
+                windowEpoch != held
+            {
+                continue
+            }
             helloReplays[sessionID] = (lastSeen, batch)
         }
     }

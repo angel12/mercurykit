@@ -17,7 +17,12 @@ struct SessionReplayEpochTests {
     private static let since =
         #"{"events":[],"latest_seq":5,"last_sequence":5,"epoch":"S1","replay_epoch":"S1","truncated":false,"snapshot_required":false,"count":0,"open_requests":[]}"#
 
-    private func connect() async throws -> (TransportUnionLoopbackGatewayServer, HermesConnection) {
+    private static let snapshotRequired =
+        #"{"events":[],"latest_seq":96,"last_sequence":96,"epoch":"S1","replay_epoch":"S1","truncated":true,"snapshot_required":true,"count":0,"open_requests":[]}"#
+
+    private func connect(
+        since: String = since
+    ) async throws -> (TransportUnionLoopbackGatewayServer, HermesConnection) {
         let server = try await TransportUnionLoopbackGatewayServer.start(
             onOpen: { server in server.sendEvent(type: "gateway.ready", payload: Self.helloReady) },
             onRequest: { frame in
@@ -26,7 +31,7 @@ struct SessionReplayEpochTests {
                 let body: String
                 switch method {
                 case "client.hello": body = Self.emptyHello
-                case "session.events.since": body = Self.since
+                case "session.events.since": body = since
                 default: body = "{}"
                 }
                 return #"{"jsonrpc":"2.0","id":\#(id),"result":\#(body)}"#
@@ -100,6 +105,24 @@ struct SessionReplayEpochTests {
         #expect(batch.sessionEpoch == nil)
     }
 
+    @Test func aFrameFromAnotherNumberingIsNotLossless() {
+        let batch = EventReplayBatch(result: [
+            "events": [
+                ["type": "message.delta", "session_id": "s1", "seq": 5, "replay_epoch": "S1", "payload": [:]],
+                ["type": "message.delta", "session_id": "s1", "seq": 6, "replay_epoch": "S0", "payload": [:]],
+            ],
+            "latest_seq": 6, "epoch": "S1", "replay_epoch": "S1", "truncated": false,
+            "snapshot_required": false, "count": 2, "open_requests": [],
+        ])
+        #expect(!batch.isLossless(under: "S1", forSession: "s1", after: 4))
+        // Unstamped frames inside a canonical window stay acceptable.
+        let unstamped = EventReplayBatch(result: [
+            "events": [["type": "message.delta", "session_id": "s1", "seq": 5, "payload": [:]]],
+            "latest_seq": 5, "epoch": "S1", "replay_epoch": "S1", "truncated": false, "count": 1,
+        ])
+        #expect(unstamped.isLossless(under: "S1", forSession: "s1", after: 4))
+    }
+
     @Test func handleDecodesReplayEpoch() throws {
         let handle = try #require(SessionHandle(result: [
             "session_id": "r1", "replay_epoch": "S1", "last_sequence": 12,
@@ -156,6 +179,36 @@ struct SessionReplayEpochTests {
         await connection.noteReplayWatermark(4, for: "s1")
         #expect(await connection.replaySessionEpochs["s1"] == "S2")
         #expect(await connection.replayWatermarks["s1"] == 4)
+    }
+
+    @Test func snapshotRequiredForgetsTheCursorAndEpoch() async throws {
+        let (server, connection) = try await connect(since: Self.snapshotRequired)
+        defer { server.stop() }
+        server.send(frame(seq: 80, epoch: "S1"))
+        #expect(await transportEventually { await connection.replayWatermarks["s1"] == 80 })
+        let batch = try await connection.sessionEventsSince(sessionID: "s1", lastSeen: 80)
+        #expect(batch.snapshotRequired)
+        #expect(await connection.replayWatermarks["s1"] == nil)
+        #expect(await connection.replaySessionEpochs["s1"] == nil)
+        await connection.stop()
+    }
+
+    @Test func helloWindowUnderAnotherEpochIsNotCached() async {
+        let connection = HermesConnection(
+            endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:1")!), token: nil)
+        func window(_ id: String, epoch: String) -> JSONValue {
+            ["session_id": .string(id), "events": [], "latest_seq": 5, "truncated": false,
+             "epoch": .string(epoch), "replay_epoch": .string(epoch), "count": 0,
+             "open_requests": nil, "error": nil]
+        }
+        await connection.noteReplayWatermark(5, epoch: "S1", for: "s1")
+        await connection.noteReplayWatermark(5, epoch: "T1", for: "s2")
+        await connection.absorbHelloReplay(
+            ["per_session_replay": [window("s1", epoch: "S2"), window("s2", epoch: "T1")], "open_requests": []],
+            asked: ["s1": 5, "s2": 5])
+        let replays = await connection.helloReplays
+        #expect(replays["s1"] == nil)
+        #expect(replays["s2"]?.lastSeen == 5)
     }
 
     @Test func forgettingTheCursorForgetsTheEpoch() async {

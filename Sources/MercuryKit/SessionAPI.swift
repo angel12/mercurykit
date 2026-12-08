@@ -859,6 +859,7 @@ extension HermesConnection {
         if case .ready = phase, let cached = helloReplays.removeValue(forKey: sessionID),
             cached.lastSeen == lastSeen
         {
+            if cached.batch.snapshotRequired { forgetReplayWatermark(for: sessionID) }
             return cached.batch
         }
         var params: [String: JSONValue] = [
@@ -867,7 +868,12 @@ extension HermesConnection {
             params["replay_epoch"] = .string(epoch)
         }
         let result = try await request("session.events.since", params: .object(params))
-        return EventReplayBatch(result: result)
+        let batch = EventReplayBatch(result: result)
+        // The authority cannot replay this cursor: keeping it (and its
+        // epoch) would only re-ask the same refused window on every
+        // reconnect. The re-snapshot's next frame establishes both afresh.
+        if batch.snapshotRequired { forgetReplayWatermark(for: sessionID) }
+        return batch
     }
 
     public func eventsSince(sessionID: String, lastSeen: Int) async throws -> EventReplayBatch {

@@ -272,6 +272,11 @@ public struct EventReplayBatch: Sendable, Equatable {
         var previous = watermark
         for event in events {
             guard event.sessionID == sessionID, let seq = event.seq else { return false }
+            // A canonical frame stamped under another numbering is not part
+            // of this run, however its seq lines up.
+            if let sessionEpoch, let frameEpoch = event.replayEpoch, frameEpoch != sessionEpoch {
+                return false
+            }
             // `previous + 1` unchecked would trap on a watermark at Int.max.
             let (next, overflowed) = previous.addingReportingOverflow(1)
             guard !overflowed, seq == next else { return false }
