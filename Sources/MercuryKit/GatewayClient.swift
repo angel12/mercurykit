@@ -476,6 +476,14 @@ public actor GatewayClient: GatewayDialing {
                 && (error as NSError).code == Int(EMSGSIZE)) {
             return ("frame exceeded the 8MB inbound message bound", .frameTooLarge)
         }
+        // The relay's own close codes. The server's close-frame reason string
+        // isn't visible here (callers pass only the code), so the text is fixed.
+        if closeCode.rawValue == 4513 {
+            return ("the server's gateway isn't running (4513) — start it with `hermes gateway`, or set dashboard.sessions: legacy", .other)
+        }
+        if closeCode.rawValue == 4514 {
+            return ("Lost the connection between the server and its gateway (4514)", .other)
+        }
         if closeCode == .invalid {
             // No close frame and no refusal — a transport error (unreachable,
             // reset, TLS, a handshake that died before any response).
