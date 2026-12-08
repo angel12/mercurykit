@@ -234,6 +234,14 @@ public struct SessionHandle: Sendable, Equatable {
     /// its prompt-cache deadline. Nil when absent.
     public var snapshotUsage: UsageTick? { UsageTick(usage: raw["info"]?["usage"]) }
 
+    /// `todo_state` of a resume result: the agent's list when the session
+    /// was opened. Nil both when the key is `null` (no list) and when it is
+    /// absent (a deferred resume can omit it); `reportsTodoState` tells the
+    /// two apart.
+    public var todoState: TodoState? { TodoState(json: raw["todo_state"]) }
+    /// The resume answered `todo_state`, even if with `null`.
+    public var reportsTodoState: Bool { raw["todo_state"] != nil }
+
     /// `{id, slug, name, primary_path?}` — the project `session.info`
     /// reports for the session's cwd (`_project_info_for_cwd`).
     public struct ProjectRef: Sendable, Equatable {

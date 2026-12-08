@@ -130,6 +130,16 @@ public struct GatewayEvent: Sendable, Equatable {
         public static let connectionUpdate = "connection.update"
         /// A `/btw` side question was answered: `{task_id, text, question}`.
         public static let btwComplete = "btw.complete"
+        /// The agent's full todo snapshot `{todos, revision}` (`TodoState`).
+        /// Sent even when tool progress is off.
+        public static let todoUpdated = "todo.updated"
+        /// A self-improvement background review finished: `{text}`, one
+        /// localized line. Arrives after the turn's `message.complete`; live
+        /// only, never persisted.
+        public static let reviewSummary = "review.summary"
+        /// A plugin posted a card (`PluginCard`): `{plugin_id, card_id,
+        /// directive?, text}`. Its durable row is a `plugin_card` notice.
+        public static let pluginCard = "plugin.card"
     }
 
     /// `status.update` kinds with a defined meaning (open set).
