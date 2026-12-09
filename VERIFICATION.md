@@ -4,7 +4,7 @@ Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.
 
 ## Session tools (`feat/v1-session-tools`, `0.13.0`)
 
-Run on the date of Task 12 against a throwaway `hermes serve` (Hermes v1.0, desktop contract 8): its own `HERMES_HOME` and a fake OpenAI-compatible model on loopback (`127.0.0.1`). The user's own gateway and `~/.hermes` were not touched.
+Run on 2026-12-08 against a throwaway `hermes serve` (Hermes v1.0, desktop contract 8): its own `HERMES_HOME` and a fake OpenAI-compatible model on loopback (`127.0.0.1`). The user's own gateway and `~/.hermes` were not touched.
 
 The release adds session tools for Hermes v1.0 (desktop contract 8): canonical branching (`branchSession`, with `sessionBusy`/`branchPointInvalid`), branch lineage on session rows (`parentSessionID`, `branchedFrom`, `forkAfterRowID`, `firstBranchMessage`, `titleSource`, ...), `persisted_turn` on `message.complete`, plan usage on `model.options` providers (`ProviderUsage`, `ProviderLimit`) with `session.account_usage`, and `session.worktrees`.
 
@@ -12,12 +12,12 @@ The release adds session tools for Hermes v1.0 (desktop contract 8): canonical b
 
 | Check | Result |
 | - | - |
-| Branch from a just-finished reply (`persisted_turn` row IDs) | pending Task 12 |
-| Branch from an older reply | pending Task 12 |
-| Whole-chat branch of a session the socket never opened (mutation-snapshot fences) | pending Task 12 |
-| `session_busy` refusal | pending Task 12 |
-| `session.worktrees` from a terminal `workdir` | pending Task 12 |
-| `session.account_usage` with no plan provider | pending Task 12 |
+| Branch from a just-finished reply (`persisted_turn` row IDs) | Pass: offered on the reply that just streamed with no reload; the branch held the chat through that reply |
+| Branch from an older reply | Pass: branching the 2nd of 6 replies (loaded from history) gave a chat with exactly the first 4 messages |
+| Whole-chat branch of a session the socket never opened (mutation-snapshot fences) | Pass: after an app relaunch, the first attempt succeeded; the server row carries the right `parent_session_id`. The snapshot request itself isn't visible live (no HTTP access log); unit tests cover it |
+| `session_busy` refusal | Pass: refused while a turn ran; surfaced as `sessionBusy` with the server's message |
+| `session.worktrees` from a terminal `workdir` | Pass: a turn ran `terminal` in a repo and its linked worktree; both came back with branch, owner and path |
+| `session.account_usage` with no plan provider | Pass: empty result; no provider on `model.options` carried usage |
 
 ### Verified
 
