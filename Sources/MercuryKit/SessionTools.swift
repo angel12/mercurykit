@@ -133,3 +133,39 @@ extension HermesConnection {
         return AccountUsage(result: result)
     }
 }
+
+// MARK: - Worktrees
+
+/// One git checkout a session touched (`session.worktrees`), recorded from
+/// terminal calls on the local backend.
+public struct SessionWorktree: Sendable, Equatable, Identifiable {
+    public var path: String
+    /// Nil for a detached HEAD.
+    public var branch: String?
+    /// The main repository the checkout belongs to.
+    public var repo: String
+    /// Nil for the main chat; set for a subagent's lane.
+    public var subagentID: String?
+    public var goal: String?
+
+    /// A path can appear once per lane.
+    public var id: String { path + "|" + (subagentID ?? "") }
+
+    public init?(json: JSONValue) {
+        guard let path = json["path"]?.stringValue, !path.isEmpty else { return nil }
+        self.path = path
+        branch = json["branch"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        repo = json["repo"]?.stringValue ?? path
+        subagentID = json["subagent_id"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        goal = json["goal"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
+extension HermesConnection {
+    /// Canonical only: throws -32601 (`isMethodNotFound`) on the legacy wire.
+    public func sessionWorktrees(sessionID: String) async throws -> [SessionWorktree] {
+        try requireAuthority("session.worktrees")
+        let result = try await request("session.worktrees", params: ["session_id": .string(sessionID)])
+        return (result["worktrees"]?.arrayValue ?? []).compactMap(SessionWorktree.init(json:))
+    }
+}
