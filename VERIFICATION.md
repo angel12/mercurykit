@@ -21,7 +21,7 @@ The release adds session tools for Hermes v1.0 (desktop contract 8): canonical b
 
 ### Verified
 
-- `swift test`: TOTALS
+- `swift test`: **MercuryKit 759 tests / 98 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
 - `scripts/check-api-constraints.py`: PASS: VoiceClientConfig rejects Encodable; PASS: VoiceClientConfig rejects Decodable; PASS: external consumer imports and required helper API.
 
 ### Not run or pending
