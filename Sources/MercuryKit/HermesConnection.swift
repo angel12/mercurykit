@@ -334,6 +334,7 @@ public actor HermesConnection {
         "session.steer", "session.redirect", "config.set", "config.get", "image.attach_bytes",
         "session.export", "shell.exec", "command.observe", "rollback.session_diff", "inbox.read",
         "session.worktrees",
+        "subagent.list", "subagent.tail", "subagent.steer", "subagent.interrupt",
         // non-canonical, legacy contract declares profile
         "slash.exec", "command.dispatch", "complete.slash", "prompt.btw",
         "file.attach", "model.options",

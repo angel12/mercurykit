@@ -20,6 +20,8 @@ public enum HermesError: Error, LocalizedError, Sendable {
     /// A branch the server refused as `invalid_params` (the boundary row is
     /// not in the session), or a non-positive row id caught locally.
     case branchPointInvalid
+    /// A steer with no text; nothing was sent.
+    case emptySteer
 
     public var errorDescription: String? {
         switch self {
@@ -86,6 +88,8 @@ public enum HermesError: Error, LocalizedError, Sendable {
             return "This chat is busy. Stop the current turn, then try again."
         case .branchPointInvalid:
             return "That message can't be branched from. Reload the chat and try again."
+        case .emptySteer:
+            return "Type a message to steer the subagent."
         }
     }
 
