@@ -54,7 +54,8 @@ public struct SubagentSnapshot: Sendable, Equatable, Identifiable {
 }
 
 /// A recently failed background delegation (`FailedDelegation`), kept by the
-/// server after its child is gone.
+/// server after its child is gone. v1.0's canonical `subagent.list` never
+/// sends any (its `delegations` is always empty).
 public struct FailedDelegation: Sendable, Equatable, Identifiable {
     public var delegationID: String
     public var taskIndex: Int
@@ -77,6 +78,9 @@ public struct FailedDelegation: Sendable, Equatable, Identifiable {
     }
 }
 
+/// Note: v1.0's canonical `subagent.list` always returns an empty
+/// `delegations`, so `failedDelegations` is empty there in practice. The
+/// field is still decoded for servers that fill it.
 public struct SubagentRoster: Sendable, Equatable {
     public var subagents: [SubagentSnapshot]
     public var failedDelegations: [FailedDelegation]
@@ -118,7 +122,8 @@ public enum SteerOutcome: Sendable, Equatable { case queued, rejected }
 
 extension HermesConnection {
     /// Live children of this session plus recently failed background
-    /// delegations. Canonical only: -32601 (`isMethodNotFound`) on the legacy wire.
+    /// delegations (always empty on v1.0's canonical wire). Canonical only:
+    /// -32601 (`isMethodNotFound`) on the legacy wire.
     public func listSubagents(sessionID: String) async throws -> SubagentRoster {
         try requireAuthority("subagent.list")
         return SubagentRoster(result: try await request("subagent.list", params: ["session_id": .string(sessionID)]))
@@ -160,6 +165,12 @@ public struct Checkpoint: Sendable, Equatable, Identifiable {
     public var id: String { hash }
     public var shortHash: String { String(hash.prefix(8)) }
 
+    public init(hash: String, timestamp: Date? = nil, label: String = "") {
+        self.hash = hash
+        self.timestamp = timestamp
+        self.label = label
+    }
+
     public init?(json: JSONValue) {
         guard let hash = json["hash"]?.stringValue, !hash.isEmpty else { return nil }
         self.hash = hash
@@ -168,13 +179,13 @@ public struct Checkpoint: Sendable, Equatable, Identifiable {
     }
 
     /// ISO 8601 with or without fractional seconds (Python's isoformat).
+    /// Sendable format styles, built once rather than per row.
+    private static let fractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let plainStyle = Date.ISO8601FormatStyle()
+
     static func parseDate(_ text: String) -> Date? {
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFraction.date(from: text) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: text)
+        if let date = try? fractionalStyle.parse(text) { return date }
+        return try? plainStyle.parse(text)
     }
 }
 
@@ -183,6 +194,11 @@ public struct CheckpointList: Sendable, Equatable {
     public var enabled: Bool
     public var checkpoints: [Checkpoint]
 
+    public init(enabled: Bool, checkpoints: [Checkpoint] = []) {
+        self.enabled = enabled
+        self.checkpoints = checkpoints
+    }
+
     public init(result: JSONValue) {
         enabled = result["enabled"]?.boolValue == true
         checkpoints = (result["checkpoints"]?.arrayValue ?? []).compactMap(Checkpoint.init(json:))
@@ -190,7 +206,8 @@ public struct CheckpointList: Sendable, Equatable {
 }
 
 /// A checkpoint against the current tree. The server cuts `diff` to 4000
-/// characters without saying so; `stat` is whole.
+/// code points (Python `str` length, so Unicode scalars, not Swift
+/// `Character`s) without saying so; `stat` is whole.
 public struct CheckpointDiff: Sendable, Equatable {
     public static let serverDiffLimit = 4000
     public var stat: String
@@ -199,7 +216,14 @@ public struct CheckpointDiff: Sendable, Equatable {
         stat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && diff.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    public var mayBeTruncated: Bool { diff.count >= Self.serverDiffLimit }
+    /// Counts Unicode scalars, as the server does: "\r\n" is one Swift
+    /// `Character` but two code points.
+    public var mayBeTruncated: Bool { diff.unicodeScalars.count >= Self.serverDiffLimit }
+
+    public init(stat: String, diff: String) {
+        self.stat = stat
+        self.diff = diff
+    }
 
     public init(result: JSONValue) {
         stat = result["stat"]?.stringValue ?? ""
@@ -211,7 +235,13 @@ public struct CheckpointDiff: Sendable, Equatable {
 public struct CheckpointRestore: Sendable, Equatable {
     public var restoredTo: String?
     public var reason: String?
-    public var restoredFiles: [String]
+    /// The files put back, or nil when the result has no `restored_files`
+    /// key. Nil means the whole folder was restored with no per-file list:
+    /// the server's fallback when its agent-write ledger is empty. That path
+    /// is a plain checkout of the whole tree, so the safe-mode promise (files
+    /// the user edited are kept) does not apply to it. `[]` means nothing
+    /// needed restoring.
+    public var restoredFiles: [String]?
     /// Files the user edited after Hermes last wrote them: kept as they are.
     public var skippedUserEdits: [String]
     public var skippedOversize: [String]
@@ -219,11 +249,25 @@ public struct CheckpointRestore: Sendable, Equatable {
     /// Transcript rows the server removed (the newest turn and after).
     public var historyRemoved: Int
 
+    public init(
+        restoredTo: String? = nil, reason: String? = nil, restoredFiles: [String]? = nil,
+        skippedUserEdits: [String] = [], skippedOversize: [String] = [], failedDeletes: [String] = [],
+        historyRemoved: Int = 0
+    ) {
+        self.restoredTo = restoredTo
+        self.reason = reason
+        self.restoredFiles = restoredFiles
+        self.skippedUserEdits = skippedUserEdits
+        self.skippedOversize = skippedOversize
+        self.failedDeletes = failedDeletes
+        self.historyRemoved = historyRemoved
+    }
+
     public init(result: JSONValue) {
         func strings(_ key: String) -> [String] { (result[key]?.arrayValue ?? []).compactMap(\.stringValue) }
         restoredTo = result["restored_to"]?.stringValue.nonEmpty
         reason = result["reason"]?.stringValue.nonEmpty
-        restoredFiles = strings("restored_files")
+        restoredFiles = result["restored_files"]?.arrayValue.map { $0.compactMap(\.stringValue) }
         skippedUserEdits = strings("skipped_user_edits")
         skippedOversize = strings("skipped_oversize")
         failedDeletes = strings("failed_deletes")
@@ -251,6 +295,13 @@ extension HermesConnection {
 
     /// Whole tree, safe mode: the user's own edits are kept. Also rewinds
     /// the newest turn when it made or followed the checkpoint.
+    ///
+    /// `.sessionBusy` here is ambiguous: the server re-raises the chat
+    /// rewind's refusal as `session_busy` after the files were already
+    /// restored and the pre-rollback snapshot taken. A client can't tell
+    /// that apart from a refusal before any change, so it should reload the
+    /// checkpoint list (the pre-rollback snapshot shows whether files moved)
+    /// before offering a retry.
     public func restoreCheckpoint(sessionID: String, hash: String) async throws -> CheckpointRestore {
         try requireAuthority("rollback.restore")
         let result: JSONValue

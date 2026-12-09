@@ -120,6 +120,13 @@ struct CheckpointTests {
         let capped = try await connection.checkpointDiff(sessionID: handle.runtimeID, hash: "abc")
         #expect(capped.mayBeTruncated)
 
+        // The server cuts at 4000 code points. CRLF is one Character but two
+        // scalars, so 2000 "\r\n" pairs are 2000 Characters yet hit the cap.
+        frames.reply("rollback.diff", #"{"stat":"","diff":"\#(String(repeating: "\\r\\n", count: 2000))"}"#)
+        let crlf = try await connection.checkpointDiff(sessionID: handle.runtimeID, hash: "abc")
+        #expect(crlf.diff.count == 2000 && crlf.diff.unicodeScalars.count == 4000)
+        #expect(crlf.mayBeTruncated)
+
         frames.reply("rollback.diff", #"{"stat":"","diff":"  \n"}"#)
         let blank = try await connection.checkpointDiff(sessionID: handle.runtimeID, hash: "abc")
         #expect(blank.isEmpty)
@@ -182,6 +189,43 @@ struct CheckpointTests {
         #expect(restore.historyRemoved == 3)
         let sent = try #require(frames.params("rollback.restore").last)
         #expect(sent == ["session_id": "local-abc", "hash": "abc", "profile": "work"])
+    }
+
+    @Test func restoreWithoutAFileListRestoredTheWholeFolder() async throws {
+        // The server's ledger-empty fallback: a whole-tree checkout whose
+        // result carries no per-file lists at all.
+        let frames = Frames()
+        frames.reply(
+            "rollback.restore",
+            #"{"success":true,"restored_to":"01234567","reason":"before terminal","directory":"/w"}"#)
+        let (server, connection) = try await connect(authority: true, frames: frames)
+        defer { server.stop() }
+        let handle = try await connection.createSession(profile: "work")
+
+        let whole = try await connection.restoreCheckpoint(sessionID: handle.runtimeID, hash: "abc")
+        #expect(whole.restoredFiles == nil)
+        #expect(whole.restoredTo == "01234567")
+        #expect(whole.skippedUserEdits == [] && whole.skippedOversize == [] && whole.failedDeletes == [])
+        #expect(whole.historyRemoved == 0)
+
+        frames.reply(
+            "rollback.restore",
+            #"{"success":true,"restored_to":"01234567","reason":"nothing to restore (all changed files were user-edited)","restored_files":[],"skipped_user_edits":["b.txt"]}"#)
+        let none = try await connection.restoreCheckpoint(sessionID: handle.runtimeID, hash: "abc")
+        #expect(none.restoredFiles == [])
+        #expect(none.skippedUserEdits == ["b.txt"])
+    }
+
+    @Test func valueTypesBuildWithoutJSON() {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let checkpoint = Checkpoint(hash: "0123456789abcdef", timestamp: date, label: "before write_file")
+        #expect(checkpoint.shortHash == "01234567" && checkpoint.timestamp == date)
+        let list = CheckpointList(enabled: true, checkpoints: [checkpoint])
+        #expect(list.enabled && list.checkpoints == [checkpoint])
+        #expect(CheckpointDiff(stat: "", diff: " ").isEmpty)
+        let restore = CheckpointRestore(restoredFiles: ["a.txt"], historyRemoved: 2)
+        #expect(restore.restoredFiles == ["a.txt"] && restore.historyRemoved == 2 && restore.reason == nil)
+        #expect(CheckpointRestore().restoredFiles == nil)
     }
 
     @Test func restoreFailureIsTyped() async throws {

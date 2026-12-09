@@ -303,6 +303,12 @@ func adoptAgentControl(connection: HermesConnection, row: JSONValue) async throw
     let restore = try await connection.restoreCheckpoint(sessionID: "s1", hash: "h")
     _ = (restore.restoredTo, restore.reason, restore.restoredFiles, restore.skippedUserEdits)
     _ = (restore.skippedOversize, restore.failedDeletes, restore.historyRemoved)
+    let files: [String]? = restore.restoredFiles
+    _ = files
+    let checkpoint = Checkpoint(hash: "h", timestamp: nil, label: "")
+    _ = (CheckpointList(enabled: true, checkpoints: [checkpoint]), CheckpointDiff(stat: "", diff: ""))
+    _ = CheckpointRestore(restoredTo: "h", reason: nil, restoredFiles: nil, skippedUserEdits: [],
+                          skippedOversize: [], failedDeletes: [], historyRemoved: 0)
     let errors: [HermesError] = [.emptySteer, .checkpointRestoreFailed(message: "x"), .checkpointNotFound,
                                  .checkpointsUnsupported]
     _ = errors.map(\.errorDescription)
