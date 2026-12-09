@@ -272,3 +272,38 @@ func adoptSessionTools(connection: HermesConnection, row: JSONValue, event: Gate
         _ = (worktree.path, worktree.branch, worktree.repo, worktree.subagentID, worktree.goal, worktree.id)
     }
 }
+
+// Agent control (0.14.0) API an app uses without @testable.
+func adoptAgentControl(connection: HermesConnection, row: JSONValue) async throws {
+    let roster = try await connection.listSubagents(sessionID: "s1")
+    _ = (roster.isEmpty, SubagentRoster(result: row), SubagentRoster())
+    for agent in roster.subagents {
+        _ = (agent.id, agent.parentID, agent.depth, agent.goal, agent.delegationID, agent.model)
+        _ = (agent.startedAt, agent.status.rawValue, agent.status.isTerminal, agent.toolCount)
+        _ = (agent.lastTool, agent.acceptsSteer, agent.childSessionID)
+    }
+    for failed in roster.failedDelegations {
+        _ = (failed.id, failed.delegationID, failed.taskIndex, failed.status, failed.goal)
+        _ = (failed.error, failed.dispatchedAt, failed.completedAt)
+    }
+    let tail = try await connection.subagentTail(sessionID: "s1", subagentID: "a")
+    _ = (tail.available, tail.text, tail.truncated)
+    switch try await connection.steerSubagent(sessionID: "s1", subagentID: "a", text: "go") {
+    case .queued, .rejected: break
+    }
+    _ = try await connection.interruptSubagent(sessionID: "s1", subagentID: "a")
+    _ = [SubagentStatus.queued, .running, .completed, .failed, .error, .timeout, .interrupted]
+
+    let list = try await connection.listCheckpoints(sessionID: "s1")
+    for checkpoint in list.checkpoints {
+        _ = (list.enabled, checkpoint.id, checkpoint.hash, checkpoint.shortHash, checkpoint.timestamp, checkpoint.label)
+    }
+    let diff = try await connection.checkpointDiff(sessionID: "s1", hash: "h")
+    _ = (diff.stat, diff.diff, diff.isEmpty, diff.mayBeTruncated, CheckpointDiff.serverDiffLimit)
+    let restore = try await connection.restoreCheckpoint(sessionID: "s1", hash: "h")
+    _ = (restore.restoredTo, restore.reason, restore.restoredFiles, restore.skippedUserEdits)
+    _ = (restore.skippedOversize, restore.failedDeletes, restore.historyRemoved)
+    let errors: [HermesError] = [.emptySteer, .checkpointRestoreFailed(message: "x"), .checkpointNotFound,
+                                 .checkpointsUnsupported]
+    _ = errors.map(\.errorDescription)
+}

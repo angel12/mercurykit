@@ -1,6 +1,26 @@
 # Standalone MercuryKit verification
 
-Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0`, `0.12.0` and `0.13.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.14.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+
+## 0.14.0 — agent control
+
+The release adds agent control for Hermes v1.0 (desktop contract 8), canonical wire only: subagent control (`listSubagents` roster with `SubagentRoster.subagents` and `failedDelegations`, `subagentTail`, `steerSubagent` returning `SteerOutcome` `.queued`/`.rejected`, `interruptSubagent`, with `SubagentStatus`) and checkpoints (`listCheckpoints`, `checkpointDiff` with `CheckpointDiff.serverDiffLimit`, `restoreCheckpoint` with `CheckpointRestore`). Their failures are typed on `HermesError` (`emptySteer`, `checkpointRestoreFailed(message:)`, `checkpointNotFound`, `checkpointsUnsupported`).
+
+`Fixtures/ExternalConsumer.swift` gains `adoptAgentControl`, which uses this API without `@testable`, so `scripts/check-api-constraints.py` compiles it as an external consumer.
+
+### Live results
+
+Pending Mercury Task 9: no live run against a `hermes serve` yet. Loopback tests in `SubagentControlTests` (7 tests) and `CheckpointTests` (9 tests) cover the wire shapes and the error mapping.
+
+### Verified
+
+- `swift test`: **MercuryKit 785 tests / 100 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
+- `scripts/check-api-constraints.py`: PASS: VoiceClientConfig rejects Encodable; PASS: VoiceClientConfig rejects Decodable; PASS: external consumer imports and required helper API.
+
+### Not run or pending
+
+- Live subagent and checkpoint checks against a real `hermes serve` (Mercury Task 9).
+- Tag after the user merges.
 
 ## Session tools (`feat/v1-session-tools`, `0.13.0`)
 
