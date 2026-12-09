@@ -20,6 +20,15 @@ public enum HermesError: Error, LocalizedError, Sendable {
     /// A branch the server refused as `invalid_params` (the boundary row is
     /// not in the session), or a non-positive row id caught locally.
     case branchPointInvalid
+    /// A steer with no text; nothing was sent.
+    case emptySteer
+    /// `rollback.restore` answered `success: false` (bad hash, container
+    /// backend, nested repositories). Nothing was restored.
+    case checkpointRestoreFailed(message: String)
+    /// The checkpoint hash is unknown (`invalid_checkpoint`).
+    case checkpointNotFound
+    /// The chat's terminal backend can't be checkpointed (`unsupported_terminal_backend`).
+    case checkpointsUnsupported
 
     public var errorDescription: String? {
         switch self {
@@ -86,6 +95,15 @@ public enum HermesError: Error, LocalizedError, Sendable {
             return "This chat is busy. Stop the current turn, then try again."
         case .branchPointInvalid:
             return "That message can't be branched from. Reload the chat and try again."
+        case .emptySteer:
+            return "Type a message to steer the subagent."
+        case .checkpointRestoreFailed(let message):
+            return message.isEmpty
+                ? "Couldn't restore this checkpoint." : "Couldn't restore this checkpoint: \(message)"
+        case .checkpointNotFound:
+            return "This checkpoint no longer exists. Refresh the list."
+        case .checkpointsUnsupported:
+            return "Checkpoints aren't available for this chat's terminal backend."
         }
     }
 
