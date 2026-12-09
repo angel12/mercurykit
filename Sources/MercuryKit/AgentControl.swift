@@ -150,6 +150,123 @@ extension HermesConnection {
     }
 }
 
+// MARK: - Checkpoints
+
+public struct Checkpoint: Sendable, Equatable, Identifiable {
+    public var hash: String
+    public var timestamp: Date?
+    /// The checkpoint's reason (`message` on the wire).
+    public var label: String
+    public var id: String { hash }
+    public var shortHash: String { String(hash.prefix(8)) }
+
+    public init?(json: JSONValue) {
+        guard let hash = json["hash"]?.stringValue, !hash.isEmpty else { return nil }
+        self.hash = hash
+        timestamp = json["timestamp"]?.stringValue.flatMap(Checkpoint.parseDate)
+        label = json["message"]?.stringValue ?? ""
+    }
+
+    /// ISO 8601 with or without fractional seconds (Python's isoformat).
+    static func parseDate(_ text: String) -> Date? {
+        let withFraction = ISO8601DateFormatter()
+        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = withFraction.date(from: text) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: text)
+    }
+}
+
+public struct CheckpointList: Sendable, Equatable {
+    /// False when the session's checkpoint policy is off (`checkpoints.enabled`).
+    public var enabled: Bool
+    public var checkpoints: [Checkpoint]
+
+    public init(result: JSONValue) {
+        enabled = result["enabled"]?.boolValue == true
+        checkpoints = (result["checkpoints"]?.arrayValue ?? []).compactMap(Checkpoint.init(json:))
+    }
+}
+
+/// A checkpoint against the current tree. The server cuts `diff` to 4000
+/// characters without saying so; `stat` is whole.
+public struct CheckpointDiff: Sendable, Equatable {
+    public static let serverDiffLimit = 4000
+    public var stat: String
+    public var diff: String
+    public var isEmpty: Bool {
+        stat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && diff.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    public var mayBeTruncated: Bool { diff.count >= Self.serverDiffLimit }
+
+    public init(result: JSONValue) {
+        stat = result["stat"]?.stringValue ?? ""
+        diff = result["diff"]?.stringValue ?? ""
+    }
+}
+
+/// A whole-tree, safe-mode restore's outcome.
+public struct CheckpointRestore: Sendable, Equatable {
+    public var restoredTo: String?
+    public var reason: String?
+    public var restoredFiles: [String]
+    /// Files the user edited after Hermes last wrote them: kept as they are.
+    public var skippedUserEdits: [String]
+    public var skippedOversize: [String]
+    public var failedDeletes: [String]
+    /// Transcript rows the server removed (the newest turn and after).
+    public var historyRemoved: Int
+
+    public init(result: JSONValue) {
+        func strings(_ key: String) -> [String] { (result[key]?.arrayValue ?? []).compactMap(\.stringValue) }
+        restoredTo = result["restored_to"]?.stringValue.nonEmpty
+        reason = result["reason"]?.stringValue.nonEmpty
+        restoredFiles = strings("restored_files")
+        skippedUserEdits = strings("skipped_user_edits")
+        skippedOversize = strings("skipped_oversize")
+        failedDeletes = strings("failed_deletes")
+        historyRemoved = result["history_removed"]?.intValue ?? 0
+    }
+}
+
+extension HermesConnection {
+    public func listCheckpoints(sessionID: String) async throws -> CheckpointList {
+        try requireAuthority("rollback.list")
+        return CheckpointList(result: try await request("rollback.list", params: ["session_id": .string(sessionID)]))
+    }
+
+    public func checkpointDiff(sessionID: String, hash: String) async throws -> CheckpointDiff {
+        try requireAuthority("rollback.diff")
+        do {
+            return CheckpointDiff(result: try await request(
+                "rollback.diff", params: ["session_id": .string(sessionID), "hash": .string(hash)]))
+        } catch let error as HermesError where error.rpcReason == "invalid_checkpoint" {
+            throw HermesError.checkpointNotFound
+        } catch let error as HermesError where error.rpcReason == "unsupported_terminal_backend" {
+            throw HermesError.checkpointsUnsupported
+        }
+    }
+
+    /// Whole tree, safe mode: the user's own edits are kept. Also rewinds
+    /// the newest turn when it made or followed the checkpoint.
+    public func restoreCheckpoint(sessionID: String, hash: String) async throws -> CheckpointRestore {
+        try requireAuthority("rollback.restore")
+        let result: JSONValue
+        do {
+            result = try await request(
+                "rollback.restore", params: ["session_id": .string(sessionID), "hash": .string(hash)])
+        } catch let HermesError.rpcError(_, message, data) where data?["reason"]?.stringValue == "session_busy" {
+            throw HermesError.sessionBusy(message: message, field: data?["field"]?.stringValue)
+        }
+        guard result["success"]?.boolValue == true else {
+            throw HermesError.checkpointRestoreFailed(message: result["error"]?.stringValue ?? "")
+        }
+        return CheckpointRestore(result: result)
+    }
+}
+
 extension Optional where Wrapped == String {
     /// Nil for nil or "".
     var nonEmpty: String? { flatMap { $0.isEmpty ? nil : $0 } }

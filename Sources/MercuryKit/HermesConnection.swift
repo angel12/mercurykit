@@ -333,6 +333,7 @@ public actor HermesConnection {
         // canonical contracts declaring profile
         "session.steer", "session.redirect", "config.set", "config.get", "image.attach_bytes",
         "session.export", "shell.exec", "command.observe", "rollback.session_diff", "inbox.read",
+        "rollback.list", "rollback.diff", "rollback.restore",
         "session.worktrees",
         "subagent.list", "subagent.tail", "subagent.steer", "subagent.interrupt",
         // non-canonical, legacy contract declares profile
