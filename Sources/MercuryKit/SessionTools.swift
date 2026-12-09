@@ -23,6 +23,12 @@ public struct BranchResult: Sendable, Equatable {
     }
 }
 
+/// The key `branchSession` coalesces overlapping calls by.
+struct BranchPoint: Hashable, Sendable {
+    var sessionID: String
+    var throughRowID: Int?
+}
+
 extension HermesConnection {
     /// Branch `sessionID` into a new session (Desktop "Branch in new chat").
     ///
@@ -35,13 +41,30 @@ extension HermesConnection {
     /// Canonical only: throws -32601 (`isMethodNotFound`) on the legacy wire.
     /// Refusals map to `.sessionBusy` and `.branchPointInvalid`; revision and
     /// generation conflicts are retried once by `mutateSession`.
+    ///
+    /// A call that overlaps another for the same `(sessionID, throughRowID)`
+    /// (a double tap, Retry while the first is in flight) sends nothing: it
+    /// returns the first call's result or throws its error.
     public func branchSession(
         sessionID: String, throughRowID: Int?, profile: String? = nil
     ) async throws -> BranchResult {
         try requireAuthority("session.mutate")
+        if let throughRowID, throughRowID <= 0 { throw HermesError.branchPointInvalid }
+        let key = BranchPoint(sessionID: sessionID, throughRowID: throughRowID)
+        if let running = branchesInFlight[key] { return try await running.value }
+        let task = Task {
+            try await self.performBranch(sessionID: sessionID, throughRowID: throughRowID, profile: profile)
+        }
+        branchesInFlight[key] = task
+        defer { branchesInFlight[key] = nil }
+        return try await task.value
+    }
+
+    private func performBranch(
+        sessionID: String, throughRowID: Int?, profile: String?
+    ) async throws -> BranchResult {
         var payload: [String: JSONValue] = [:]
         if let throughRowID {
-            guard throughRowID > 0 else { throw HermesError.branchPointInvalid }
             payload["through_message_id"] = .number(Double(throughRowID))
         }
         if sessionRevisions[sessionID] == nil {

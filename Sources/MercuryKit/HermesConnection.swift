@@ -120,6 +120,11 @@ public actor HermesConnection {
     /// `request` stamps it (see `profileScopedMethods`). Unlike the maps
     /// above it survives reconnects: a session's profile never changes.
     var sessionProfiles: [String: String] = [:]
+    /// `branchSession` calls in flight, by `(sessionID, throughRowID)`. An
+    /// overlapping call for the same branch point awaits the first instead
+    /// of committing a second branch (`mutateSession`'s revision-conflict
+    /// retry would otherwise turn the overlap into a duplicate chat).
+    var branchesInFlight: [BranchPoint: Task<BranchResult, any Error>] = [:]
     /// The newest event `seq` seen per session (by the session id events
     /// carry), the cursors `client.hello` asks the backend to replay from.
     /// Survives reconnects; dropped when the session is closed or the

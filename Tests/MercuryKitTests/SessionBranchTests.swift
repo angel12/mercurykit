@@ -32,6 +32,7 @@ struct SessionBranchTests {
                 let method = frame["method"]?.stringValue ?? ""
                 let id = frame["id"]?.intValue ?? 0
                 let body = method == "session.create" ? Self.snapshot : reply(method)
+                if body == "HOLD" { return nil }
                 if body.hasPrefix("!") {
                     return #"{"jsonrpc":"2.0","id":\#(id),"error":\#(body.dropFirst())}"#
                 }
@@ -138,6 +139,75 @@ struct SessionBranchTests {
             #expect((error as? HermesError)?.isMethodNotFound == true)
         }
         #expect(mutations(server).isEmpty)
+    }
+
+    // MARK: Overlapping calls
+
+    /// Holds every `session.mutate` unanswered until the test releases it,
+    /// so two calls are provably in flight together.
+    private func connectHolding() async throws -> (TransportUnionLoopbackGatewayServer, HermesConnection) {
+        try await connect { method in method == "session.mutate" ? "HOLD" : "{}" }
+    }
+
+    /// Answer every held `session.mutate` with `body` (`!{error}` for an error).
+    private func release(_ server: TransportUnionLoopbackGatewayServer, with body: String) {
+        for id in server.receivedFrames.filter({ $0["method"]?.stringValue == "session.mutate" })
+            .compactMap({ $0["id"]?.intValue })
+        {
+            server.send(
+                body.hasPrefix("!")
+                    ? #"{"jsonrpc":"2.0","id":\#(id),"error":\#(body.dropFirst())}"#
+                    : #"{"jsonrpc":"2.0","id":\#(id),"result":\#(body)}"#)
+        }
+    }
+
+    @Test func overlappingBranchesOfOnePointSendOneMutateAndShareItsResult() async throws {
+        let (server, connection) = try await connectHolding()
+        defer { server.stop() }
+        let handle = try await connection.createSession()
+
+        async let first = connection.branchSession(sessionID: handle.runtimeID, throughRowID: 12)
+        async let second = connection.branchSession(sessionID: handle.runtimeID, throughRowID: 12)
+        #expect(await transportEventually { self.mutations(server).count >= 1 })
+        // Without coalescing the second call's frame would arrive meanwhile.
+        try await Task.sleep(for: .milliseconds(200))
+        release(server, with: Self.branched)
+
+        let (a, b) = try await (first, second)
+        #expect(mutations(server).count == 1)
+        #expect(a == b)
+        #expect(a.branchedSessionID == "local-def")
+
+        // Settled: a later call branches again.
+        let before = mutations(server).count
+        let third = Task { try await connection.branchSession(sessionID: handle.runtimeID, throughRowID: 12) }
+        #expect(await transportEventually { self.mutations(server).count > before })
+        release(server, with: Self.branched)
+        _ = try await third.value
+    }
+
+    @Test func overlappingBranchesShareTheFirstCallsError() async throws {
+        let (server, connection) = try await connectHolding()
+        defer { server.stop() }
+        let handle = try await connection.createSession()
+
+        async let first: BranchResult = connection.branchSession(sessionID: handle.runtimeID, throughRowID: nil)
+        async let second: BranchResult = connection.branchSession(sessionID: handle.runtimeID, throughRowID: nil)
+        #expect(await transportEventually { self.mutations(server).count >= 1 })
+        try await Task.sleep(for: .milliseconds(200))
+        release(server, with: #"!{"code":4001,"message":"session_busy","data":{"reason":"session_busy"}}"#)
+
+        var errors: [any Error] = []
+        do { _ = try await first } catch { errors.append(error) }
+        do { _ = try await second } catch { errors.append(error) }
+        #expect(errors.count == 2)
+        for error in errors {
+            guard case HermesError.sessionBusy = error else {
+                Issue.record("expected sessionBusy, got \(error)")
+                continue
+            }
+        }
+        #expect(mutations(server).count == 1)
     }
 
     // MARK: A session this socket never opened
