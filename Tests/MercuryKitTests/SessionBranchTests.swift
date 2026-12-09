@@ -337,6 +337,8 @@ struct SessionBranchTests {
         #expect(sent["expected_generation"] == 3)
         #expect(sent["profile"] == "work")
         #expect(sent["payload"] == [:])
+        // The child is in the parent's profile.
+        #expect(await connection.sessionProfiles["local-def"] == "work")
     }
 
     @Test func aColdBranchOfAMissingSessionThrowsNotFound() async throws {

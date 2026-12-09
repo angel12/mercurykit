@@ -81,6 +81,11 @@ extension HermesConnection {
                 throw HermesError.malformedResponse("session.mutate branch returned no branched_session_id")
             }
             branch.parentSessionID = sessionID
+            // The gateway resumes this socket into the child
+            // (session_controls.py), in the parent's profile.
+            if let parentProfile = sessionProfiles[sessionID] {
+                noteSessionProfile(parentProfile, for: branch.branchedSessionID)
+            }
             return branch
         } catch let HermesError.rpcError(_, message, data) where data?["reason"]?.stringValue == "session_busy" {
             throw HermesError.sessionBusy(message: message, field: data?["field"]?.stringValue)
