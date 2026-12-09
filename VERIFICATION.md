@@ -10,7 +10,18 @@ The release adds agent control for Hermes v1.0 (desktop contract 8), canonical w
 
 ### Live results
 
-Pending Mercury Task 9: no live run against a `hermes serve` yet. Loopback tests in `SubagentControlTests` (7 tests) and `CheckpointTests` (9 tests) cover the wire shapes and the error mapping.
+Run on 2026-12-08 through Mercury Chat on the iOS simulator against a throwaway `hermes serve` (Hermes v1.0, desktop contract 8): its own `HERMES_HOME` with `checkpoints.enabled: true`, a fake OpenAI-compatible model on loopback (`127.0.0.1`), and a scratch git repo as the working folder. The user's own gateway and `~/.hermes` were not touched. Loopback tests in `SubagentControlTests` (7 tests) and `CheckpointTests` (9 tests) cover the wire shapes and the error mapping.
+
+| Check | Result |
+| - | - |
+| `rollback.list` | Pass: "before write_file" listed after a turn wrote a file; after a restore, the server's "pre-rollback snapshot" listed too |
+| `rollback.diff` | Pass: stat and patch for the written file; after the restore, an empty diff |
+| `rollback.restore` | Pass: the file was removed from the working folder; `history_removed` 4 matched the rewound turn |
+| `subagent.list` | Pass: a `delegate_task` child listed as running with goal, model, tool count and last tool; an empty roster once it ended |
+| `subagent.tail` | Pass: the child's append-only log streamed while it ran |
+| `subagent.steer` | Pass: `.queued`; the server log showed the steer delivered after the child's current tool call |
+| `subagent.interrupt` | Pass: returned `true`; the child's running terminal call was interrupted (`exit_code` 130) and its turn ended `interrupted_by_user` |
+| Finished child's tail | Note: once the child ends, `subagent.tail` comes back unavailable, so a client that wants to keep the last output has to hold on to it |
 
 ### Verified
 
@@ -19,7 +30,7 @@ Pending Mercury Task 9: no live run against a `hermes serve` yet. Loopback tests
 
 ### Not run or pending
 
-- Live subagent and checkpoint checks against a real `hermes serve` (Mercury Task 9).
+- macOS app pass (the live check ran on iOS only).
 - Tag after the user merges.
 
 ## Session tools (`feat/v1-session-tools`, `0.13.0`)
