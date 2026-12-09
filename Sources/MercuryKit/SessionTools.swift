@@ -83,7 +83,9 @@ extension HermesConnection {
             return branch
         } catch let error as HermesError where error.rpcReason == "session_busy" {
             throw HermesError.sessionBusy
-        } catch let error as HermesError where error.rpcReason == "invalid_params" {
+        } catch let error as HermesError where error.rpcReason == "invalid_params" && throughRowID != nil {
+            // Only a boundary row can be invalid. Without one, invalid_params
+            // is param-set drift (a contract bug): surface it as is.
             throw HermesError.branchPointInvalid
         }
     }

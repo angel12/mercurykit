@@ -113,6 +113,23 @@ struct SessionBranchTests {
         }
     }
 
+    @Test func invalidParamsOnAWholeChatBranchStaysTheRPCError() async throws {
+        let (server, connection) = try await connect { _ in
+            #"!{"code":4001,"message":"invalid_params","data":{"reason":"invalid_params"}}"#
+        }
+        defer { server.stop() }
+        let handle = try await connection.createSession()
+
+        do {
+            _ = try await connection.branchSession(sessionID: handle.runtimeID, throughRowID: nil)
+            Issue.record("expected the RPC error")
+        } catch HermesError.rpcError(let code, _, _) {
+            #expect(code == 4001)
+        } catch {
+            Issue.record("unexpected \(error)")
+        }
+    }
+
     @Test func aNonPositiveBoundaryNeverReachesTheServer() async throws {
         let (server, connection) = try await connect { _ in Self.branched }
         defer { server.stop() }
