@@ -10,8 +10,12 @@ public struct UsageWindow: Sendable, Equatable {
     public var scope: String?
 
     /// Desktop provider-limit.ts: `round(100 - used)`, clamped to 0...100.
+    /// Clamped as a `Double` before the `Int` conversion, so a huge or
+    /// infinite server value can't trap (NaN reads as 0).
     public var remainingPercent: Int {
-        min(100, max(0, Int((100 - usedPercent).rounded())))
+        let remaining = (100 - usedPercent).rounded()
+        guard !remaining.isNaN else { return 0 }
+        return Int(min(100, max(0, remaining)))
     }
 
     public init?(json: JSONValue) {

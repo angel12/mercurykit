@@ -75,6 +75,25 @@ struct PlanUsageTests {
         #expect(UsageWindow(json: ["label": "x"]) == nil)
     }
 
+    /// Server numbers must never trap (JSONValue.intValue's rule): clamp in
+    /// `Double`, then convert.
+    @Test func remainingPercentNeverTrapsOnHugeOrNonFiniteValues() throws {
+        let huge = try JSONDecoder().decode(
+            JSONValue.self, from: Data(#"{"label":"x","used_percent":1e300}"#.utf8))
+        #expect(try #require(UsageWindow(json: huge)).remainingPercent == 0)
+        let negative = try JSONDecoder().decode(
+            JSONValue.self, from: Data(#"{"label":"x","used_percent":-1e300}"#.utf8))
+        #expect(try #require(UsageWindow(json: negative)).remainingPercent == 100)
+        var window = try #require(UsageWindow(json: ["label": "x", "used_percent": 1e19]))
+        #expect(window.remainingPercent == 0)
+        window.usedPercent = .infinity
+        #expect(window.remainingPercent == 0)
+        window.usedPercent = -.infinity
+        #expect(window.remainingPercent == 100)
+        window.usedPercent = .nan
+        #expect(window.remainingPercent == 0)
+    }
+
     @Test func emptyUsageDecodesAsNil() {
         #expect(ProviderUsage(json: nil) == nil)
         #expect(ProviderUsage(json: .null) == nil)
