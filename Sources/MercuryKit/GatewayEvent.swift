@@ -130,6 +130,16 @@ public struct GatewayEvent: Sendable, Equatable {
         public static let connectionUpdate = "connection.update"
         /// A `/btw` side question was answered: `{task_id, text, question}`.
         public static let btwComplete = "btw.complete"
+        /// The agent's full todo snapshot `{todos, revision}` (`TodoState`).
+        /// Sent even when tool progress is off.
+        public static let todoUpdated = "todo.updated"
+        /// A self-improvement background review finished: `{text}`, one
+        /// localized line. Arrives after the turn's `message.complete`; live
+        /// only, never persisted.
+        public static let reviewSummary = "review.summary"
+        /// A plugin posted a card (`PluginCard`): `{plugin_id, card_id,
+        /// directive?, text}`. Its durable row is a `plugin_card` notice.
+        public static let pluginCard = "plugin.card"
     }
 
     /// `status.update` kinds with a defined meaning (open set).
@@ -753,6 +763,13 @@ public struct TurnUsage: Sendable, Equatable {
     public var contextUsed: Int?
     public var contextMax: Int?
     public var contextPercent: Int?
+    /// `cache_warm_until` (epoch seconds): until when the session's prompt
+    /// cache stays warm (`agent/prompt_cache_clock.py`). `0` decodes as the
+    /// epoch, which is always past: the next request rewrites the prefix.
+    /// Nil when absent (no known window).
+    public var cacheWarmUntil: Date?
+    /// `cache_hit_pct`, 0–100: the share of prompt tokens read from cache.
+    public var cacheHitPercent: Int?
 
     public init?(json: JSONValue?) {
         guard let json, json.objectValue != nil else { return nil }
@@ -764,5 +781,8 @@ public struct TurnUsage: Sendable, Equatable {
         self.contextUsed = json["context_used"]?.intValue
         self.contextMax = json["context_max"]?.intValue
         self.contextPercent = json["context_percent"]?.intValue
+        self.cacheWarmUntil = json["cache_warm_until"]?.doubleValue
+            .map(Date.init(timeIntervalSince1970:))
+        self.cacheHitPercent = json["cache_hit_pct"]?.intValue
     }
 }

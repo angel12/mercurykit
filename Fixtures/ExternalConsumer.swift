@@ -202,3 +202,31 @@ func adoptMercuryPush(endpoint: ServerEndpoint, rest: HermesRESTClient, deviceTo
     ]
     _ = errors.map(\.localizedDescription)
 }
+
+// Transcript polish (0.12.0) API an app uses without @testable.
+func adoptTranscriptPolish(connection: HermesConnection, row: JSONValue, handle: SessionHandle) async throws {
+    let tick = UsageTick(payload: ["prompt_cache_warm_until": 0.0])
+    _ = tick?.merged(into: nil)
+    _ = UsageTick(usage: row)?.usage?.cacheWarmUntil
+    _ = UsageTick(cacheWarmUntil: nil, isComplete: true).cacheHitPercent
+    _ = try await connection.sessionStats(sessionID: "s1")
+    _ = (handle.snapshotUsage, handle.todoState, handle.reportsTodoState)
+    _ = SessionUsage(json: row)?.cacheWarmUntil
+
+    if let state = TodoState(json: row) {
+        _ = state.applying(TodoState(items: [TodoItem(id: "1", content: "a", status: .pending)], revision: 1))
+        for item in state.items {
+            switch item.status {
+            case .pending, .inProgress, .completed, .cancelled, .unknown: _ = (item.parent, item.status.isSettled)
+            }
+        }
+    }
+    _ = TodoState.isTodoTool("todo_list")
+    _ = [GatewayEvent.Kind.todoUpdated, GatewayEvent.Kind.reviewSummary, GatewayEvent.Kind.pluginCard]
+
+    if let message = TranscriptMessage(json: row) {
+        _ = (message.displayMetadata, message.noticeText)
+        _ = PluginCard(message: message)?.key
+    }
+    _ = PluginCard(payload: row)?.directiveName
+}

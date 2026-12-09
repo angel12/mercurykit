@@ -1,6 +1,34 @@
 # Standalone MercuryKit verification
 
-Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` is recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` and `0.12.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+
+## Transcript polish (`feat/v1-transcript-polish`, `0.12.0`)
+
+Run on 2026-12-08 against a throwaway `hermes serve` (Hermes v1.0, desktop contract 8): its own `HERMES_HOME` and a fake OpenAI-compatible model on loopback (`127.0.0.1`; no real provider). The user's own gateway and `~/.hermes` were not touched.
+
+The release adds the prompt-cache deadline on usage (`cacheWarmUntil`, `UsageTick` with Desktop's merge rule, `session.stats`, the resume's `info.usage`), the agent's todo list (`TodoState` from todo tool results, `todo.updated` and the resume's `todo_state`), and backend notices (`TranscriptMessage.displayMetadata`/`noticeText`, `PluginCard`, the `review.summary` and `plugin.card` event kinds).
+
+### Live results
+
+| Check | Result |
+| - | - |
+| `plugin.card` payload and `plugin_card` row | Not triggered live. Ruling: unit tests built from the contract shapes cover them. |
+| `review.summary` and its replay | Not triggered live. Ruling: unit tests built from the contract shapes cover them. |
+| `session.usage` nested and flat frames, cold frame, `session.stats` | No cache deadline on loopback, by design. Ruling: unit tests cover the deadline. |
+| `todo_state` and `todo.updated` order | PASS (CONFIRMED) |
+| `turn_started_at` and tool row timestamps | Row timestamps PASS (CONFIRMED). `turn_started_at` was not observed. |
+
+### Verified
+
+- `swift test`: **MercuryKit 741 tests / 95 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
+- `scripts/check-api-constraints.py`: PASS: VoiceClientConfig rejects Encodable; PASS: VoiceClientConfig rejects Decodable; PASS: external consumer imports and required helper API.
+
+### Not run or pending
+
+- `plugin.card` and `review.summary` live (not triggered; unit-tested only).
+- A live prompt-cache deadline (the loopback fake model produces none).
+- `turn_started_at` (not observed live).
+- Tag after the user merges.
 
 ## Hermes v1.0 adoption (`feat/v1-protocol-adoption`, `0.11.0`)
 

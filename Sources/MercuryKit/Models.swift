@@ -229,6 +229,21 @@ public struct SessionHandle: Sendable, Equatable {
     /// `LiveSessionSnapshot.openRequests`).
     public var openRequests: [ServerRequest]? { ServerRequest.openRequests(in: raw) }
 
+    /// `info.usage` of a resume snapshot (`snapshot_usage`,
+    /// `gateway/session_usage.py:357-377`), so a reopened chat starts with
+    /// its prompt-cache deadline. Nil when absent. `session.info` is
+    /// different: its usage is at the top-level `result.usage`, not under
+    /// `info`.
+    public var snapshotUsage: UsageTick? { UsageTick(usage: raw["info"]?["usage"]) }
+
+    /// `todo_state` of a resume result: the agent's list when the session
+    /// was opened. Nil both when the key is `null` (no list) and when it is
+    /// absent (a deferred resume can omit it); `reportsTodoState` tells the
+    /// two apart.
+    public var todoState: TodoState? { TodoState(json: raw["todo_state"]) }
+    /// The resume answered `todo_state`, even if with `null`.
+    public var reportsTodoState: Bool { raw["todo_state"] != nil }
+
     /// `{id, slug, name, primary_path?}` — the project `session.info`
     /// reports for the session's cwd (`_project_info_for_cwd`).
     public struct ProjectRef: Sendable, Equatable {
@@ -276,6 +291,13 @@ public struct SessionUsage: Sendable, Equatable {
     /// 0–100, already clamped server-side.
     public var contextPercent: Int?
     public var activeSubagents: Int?
+    /// `cache_warm_until` (epoch seconds): until when the session's prompt
+    /// cache stays warm (`agent/prompt_cache_clock.py`). `0` decodes as the
+    /// epoch, which is always past: the next request rewrites the prefix.
+    /// Nil when absent (no known window).
+    public var cacheWarmUntil: Date?
+    /// `cache_hit_pct`, 0–100: the share of prompt tokens read from cache.
+    public var cacheHitPercent: Int?
 
     public init?(json: JSONValue) {
         guard case .object = json else { return nil }
@@ -286,6 +308,9 @@ public struct SessionUsage: Sendable, Equatable {
         self.contextMax = json["context_max"]?.intValue
         self.contextPercent = json["context_percent"]?.intValue
         self.activeSubagents = json["active_subagents"]?.intValue
+        self.cacheWarmUntil = json["cache_warm_until"]?.doubleValue
+            .map(Date.init(timeIntervalSince1970:))
+        self.cacheHitPercent = json["cache_hit_pct"]?.intValue
     }
 }
 
@@ -335,6 +360,11 @@ public struct TranscriptMessage: Sendable, Equatable, Identifiable {
     /// `codex_message_items` in `raw` instead.
     public var commentary: [String] = []
     public var displayKind: String?
+    /// `display_metadata`: renderer-only data the backend stores beside the
+    /// row (notice text, plugin card, completion note, reactions). Decoded
+    /// object; an older store's JSON-encoded string is decoded too. Nil when
+    /// absent or not an object.
+    public var displayMetadata: JSONValue?
     public var timestamp: Date?
     public var raw: JSONValue
 
@@ -344,6 +374,15 @@ public struct TranscriptMessage: Sendable, Equatable, Identifiable {
         if let rowID { return "row-\(rowID)" }
         let stamp = timestamp?.timeIntervalSince1970 ?? 0
         return "ephemeral-\(role)-\(stamp)-\(text.hashValue)"
+    }
+
+    /// `display_metadata.display_text`: what a backend notice row shows in
+    /// place of its model-facing `content`. Nil when absent or blank.
+    public var noticeText: String? {
+        guard let text = displayMetadata?["display_text"]?.stringValue,
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return text
     }
 
     public init?(json: JSONValue) {
@@ -371,6 +410,15 @@ public struct TranscriptMessage: Sendable, Equatable, Identifiable {
         self.toolCalls = json["tool_calls"]?.arrayValue?.compactMap(ToolCallRef.init(json:)) ?? []
         self.commentary = json["display_commentary"]?.arrayValue?.compactMap(\.stringValue) ?? []
         self.displayKind = json["display_kind"]?.stringValue
+        switch json["display_metadata"] {
+        case .object?:
+            self.displayMetadata = json["display_metadata"]
+        case .string(let encoded)?:
+            let decoded = try? JSONDecoder().decode(JSONValue.self, from: Data(encoded.utf8))
+            self.displayMetadata = decoded?.objectValue != nil ? decoded : nil
+        default:
+            self.displayMetadata = nil
+        }
         if let epoch = json["timestamp"]?.doubleValue {
             self.timestamp = Date(timeIntervalSince1970: epoch)
         }
