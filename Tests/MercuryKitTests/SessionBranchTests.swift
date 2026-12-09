@@ -140,6 +140,101 @@ struct SessionBranchTests {
         #expect(mutations(server).isEmpty)
     }
 
+    // MARK: A session this socket never opened
+
+    /// REST on one loopback server, the gateway socket on another: the
+    /// mutation-snapshot GET goes to `rest`, `session.mutate` to `gateway`.
+    private func connectCold(
+        snapshot: @escaping @Sendable (RoutedHTTPServer.Request) -> RoutedHTTPServer.Response,
+        reply: @escaping @Sendable (String) -> String = { _ in Self.branched }
+    ) async throws -> (RoutedHTTPServer, TransportUnionLoopbackGatewayServer, HermesConnection) {
+        let rest = try await RoutedHTTPServer.start(handler: snapshot)
+        let gateway = try await TransportUnionLoopbackGatewayServer.start(
+            onOpen: { $0.sendEvent(type: "gateway.ready", payload: #"{"session_authority":true}"#) },
+            onRequest: { frame in
+                let id = frame["id"]?.intValue ?? 0
+                let body = reply(frame["method"]?.stringValue ?? "")
+                if body.hasPrefix("!") {
+                    return #"{"jsonrpc":"2.0","id":\#(id),"error":\#(body.dropFirst())}"#
+                }
+                return #"{"jsonrpc":"2.0","id":\#(id),"result":\#(body)}"#
+            })
+        let restEndpoint = ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:\(rest.port)")!)
+        let gatewayEndpoint = ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:\(gateway.port)")!)
+        let connection = HermesConnection(
+            endpoint: restEndpoint,
+            authenticator: HermesAuthenticator(endpoint: restEndpoint, credentials: nil),
+            adoptsSessionAuthority: true, supervisorCheckpoint: nil,
+            makeClient: { _, authenticator in
+                GatewayClient(endpoint: gatewayEndpoint, authenticator: authenticator)
+            })
+        await connection.start()
+        #expect(await transportEventually { await connection.phase == .ready(isReconnect: false) })
+        return (rest, gateway, connection)
+    }
+
+    @Test func aColdBranchSeedsItsFencesAndProfileFromTheMutationSnapshot() async throws {
+        let (rest, gateway, connection) = try await connectCold { request in
+            guard request.path.contains("/mutation-snapshot") else { return .init(404) }
+            return .init(
+                200,
+                #"{"session_id":"stored-1","exists":true,"runtime_revision":9,"runtime_generation":3,"project_id":null}"#)
+        }
+        defer { rest.stop(); gateway.stop() }
+
+        let result = try await connection.branchSession(
+            sessionID: "stored-1", throughRowID: nil, profile: "work")
+
+        #expect(result.branchedSessionID == "local-def")
+        #expect(rest.requests.map(\.method) == ["GET"])
+        #expect(rest.requests.map(\.path) == ["/api/sessions/stored-1/mutation-snapshot?profile=work"])
+        let sent = try #require(mutations(gateway).last)
+        #expect(mutations(gateway).count == 1)
+        #expect(sent["session_id"] == "stored-1")
+        #expect(sent["expected_revision"] == 9)
+        #expect(sent["expected_generation"] == 3)
+        #expect(sent["profile"] == "work")
+        #expect(sent["payload"] == [:])
+    }
+
+    @Test func aColdBranchOfAMissingSessionThrowsNotFound() async throws {
+        let (rest, gateway, connection) = try await connectCold { _ in
+            .init(
+                200,
+                #"{"session_id":"gone","exists":false,"runtime_revision":0,"runtime_generation":null,"project_id":null}"#)
+        }
+        defer { rest.stop(); gateway.stop() }
+
+        do {
+            _ = try await connection.branchSession(sessionID: "gone", throughRowID: nil)
+            Issue.record("expected a 404")
+        } catch HermesError.httpError(status: 404, let detail) {
+            #expect(detail == "not_found")
+        } catch {
+            Issue.record("unexpected \(error)")
+        }
+        #expect(rest.paths == ["/api/sessions/gone/mutation-snapshot"])
+        #expect(mutations(gateway).isEmpty)
+    }
+
+    @Test func aColdBranchOnABackendWithoutTheSnapshotRouteSaysNoRevisionIsKnown() async throws {
+        let (rest, gateway, connection) = try await connectCold { request in
+            .init(404, #"{"detail":"No such API endpoint: \#(request.path)"}"#)
+        }
+        defer { rest.stop(); gateway.stop() }
+
+        do {
+            _ = try await connection.branchSession(sessionID: "stored-1", throughRowID: nil)
+            Issue.record("expected malformedResponse")
+        } catch HermesError.malformedResponse(let why) {
+            #expect(why.contains("no revision known"))
+        } catch {
+            Issue.record("unexpected \(error)")
+        }
+        #expect(rest.paths == ["/api/sessions/stored-1/mutation-snapshot"])
+        #expect(mutations(gateway).isEmpty)
+    }
+
     @Test func newErrorsHaveCopy() {
         #expect(HermesError.sessionBusy.errorDescription?.isEmpty == false)
         #expect(HermesError.branchPointInvalid.errorDescription?.isEmpty == false)
