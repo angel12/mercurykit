@@ -8,6 +8,8 @@ Run on 2026-12-08 against a throwaway `hermes serve` (Hermes v1.0, desktop contr
 
 The release adds session tools for Hermes v1.0 (desktop contract 8): canonical branching (`branchSession`, with `sessionBusy`/`branchPointInvalid`), branch lineage on session rows (`parentSessionID`, `branchedFrom`, `forkAfterRowID`, `firstBranchMessage`, `titleSource`, ...), `persisted_turn` on `message.complete`, plan usage on `model.options` providers (`ProviderUsage`, `ProviderLimit`) with `session.account_usage`, and `session.worktrees`.
 
+`HermesError.sessionBusy(message: String?, field: String? = nil)` carries the server's message and the refusal's `data.field`. A held compression lease (`field == "compression"`) gets its own copy ("This chat is compressing its history. Try again in a moment."), because stopping the turn doesn't end it. Match it as `.sessionBusy` or `.sessionBusy(let message, let field)`.
+
 ### Live results
 
 | Check | Result |
@@ -15,7 +17,7 @@ The release adds session tools for Hermes v1.0 (desktop contract 8): canonical b
 | Branch from a just-finished reply (`persisted_turn` row IDs) | Pass: offered on the reply that just streamed with no reload; the branch held the chat through that reply |
 | Branch from an older reply | Pass: branching the 2nd of 6 replies (loaded from history) gave a chat with exactly the first 4 messages |
 | Whole-chat branch of a session the socket never opened (mutation-snapshot fences) | Pass: after an app relaunch, the first attempt succeeded; the server row carries the right `parent_session_id`. The snapshot request itself isn't visible live (no HTTP access log); unit tests cover it |
-| `session_busy` refusal | Pass: refused while a turn ran; surfaced as `sessionBusy` with the server's message |
+| `session_busy` refusal | Pass: refused while a turn ran; surfaced as `sessionBusy`; the case now carries the server's message and `field` |
 | `session.worktrees` from a terminal `workdir` | Pass: a turn ran `terminal` in a repo and its linked worktree; both came back with branch, owner and path |
 | `session.account_usage` with no plan provider | Pass: empty result; no provider on `model.options` carried usage |
 

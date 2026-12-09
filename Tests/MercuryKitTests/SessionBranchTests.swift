@@ -91,9 +91,34 @@ struct SessionBranchTests {
         do {
             _ = try await connection.branchSession(sessionID: handle.runtimeID, throughRowID: 3)
             Issue.record("expected sessionBusy")
-        } catch HermesError.sessionBusy {
+        } catch HermesError.sessionBusy(let message, let field) {
+            #expect(message == "session_busy")
+            #expect(field == nil)
         } catch {
             Issue.record("unexpected \(error)")
+        }
+    }
+
+    /// persistence/core/errors.py `busy_refusal`: a held compression lease
+    /// is named in `field`, and stopping the turn doesn't end it.
+    @Test func aCompressingSessionMapsToSessionBusyWithItsField() async throws {
+        let (server, connection) = try await connect { _ in
+            #"!{"code":4001,"message":"session_busy","data":{"reason":"session_busy","field":"compression"}}"#
+        }
+        defer { server.stop() }
+        let handle = try await connection.createSession()
+
+        do {
+            _ = try await connection.branchSession(sessionID: handle.runtimeID, throughRowID: nil)
+            Issue.record("expected sessionBusy")
+        } catch let error as HermesError {
+            guard case .sessionBusy(let message, let field) = error else {
+                Issue.record("unexpected \(error)")
+                return
+            }
+            #expect(message == "session_busy")
+            #expect(field == "compression")
+            #expect(error.errorDescription == "This chat is compressing its history. Try again in a moment.")
         }
     }
 
@@ -323,7 +348,12 @@ struct SessionBranchTests {
     }
 
     @Test func newErrorsHaveCopy() {
-        #expect(HermesError.sessionBusy.errorDescription?.isEmpty == false)
+        #expect(
+            HermesError.sessionBusy(message: "session_busy").errorDescription
+                == "This chat is busy. Stop the current turn, then try again.")
+        #expect(
+            HermesError.sessionBusy(message: nil, field: "compression").errorDescription
+                == "This chat is compressing its history. Try again in a moment.")
         #expect(HermesError.branchPointInvalid.errorDescription?.isEmpty == false)
         #expect(HermesError.rpcError(code: -32601, message: "x").isMethodNotFound)
         #expect(!HermesError.rpcError(code: 4001, message: "x").isMethodNotFound)

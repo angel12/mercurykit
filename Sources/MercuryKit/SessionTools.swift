@@ -81,8 +81,8 @@ extension HermesConnection {
                 throw HermesError.malformedResponse("session.mutate branch returned no branched_session_id")
             }
             return branch
-        } catch let error as HermesError where error.rpcReason == "session_busy" {
-            throw HermesError.sessionBusy
+        } catch let HermesError.rpcError(_, message, data) where data?["reason"]?.stringValue == "session_busy" {
+            throw HermesError.sessionBusy(message: message, field: data?["field"]?.stringValue)
         } catch let error as HermesError where error.rpcReason == "invalid_params" && throughRowID != nil {
             // Only a boundary row can be invalid. Without one, invalid_params
             // is param-set drift (a contract bug): surface it as is.

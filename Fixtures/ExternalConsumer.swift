@@ -245,8 +245,12 @@ func adoptSessionTools(connection: HermesConnection, row: JSONValue, event: Gate
         _ = (turn.rowIDs, turn.complete, turn.userRowID, turn.finalAssistantRowID, turn.userRowIDs, turn.submissionID)
     }
     _ = PersistedTurn(json: row)
-    let errors: [HermesError] = [.sessionBusy, .branchPointInvalid]
+    let errors: [HermesError] = [
+        .sessionBusy(message: "session_busy"), .sessionBusy(message: nil, field: "compression"),
+        .branchPointInvalid,
+    ]
     _ = errors.map(\.isMethodNotFound)
+    if case .sessionBusy(let message, let field)? = errors.first { _ = (message, field) }
 
     for provider in ModelOptions(result: row).providers {
         if let usage = provider.usage {

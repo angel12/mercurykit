@@ -10,9 +10,13 @@ public enum HermesError: Error, LocalizedError, Sendable {
     case malformedResponse(String)
     case connectionClosed(String?)
     case timeout(String)
-    /// A canonical `session.mutate` refused because the session is running a
-    /// turn (code 4001, `data.reason` `session_busy`). Nothing changed.
-    case sessionBusy
+    /// A canonical `session.mutate` refused because the session is busy
+    /// (code 4001, `data.reason` `session_busy`). Nothing changed.
+    /// `message` is the server's error message; `field` is the refusal's
+    /// `data.field`: `"compression"` when a compression lease holds the
+    /// session (stopping the turn doesn't end it), nil for a running turn.
+    /// Not the same as `RPCCode.sessionBusy` (4009, interrupt settling).
+    case sessionBusy(message: String?, field: String? = nil)
     /// A branch the server refused as `invalid_params` (the boundary row is
     /// not in the session), or a non-positive row id caught locally.
     case branchPointInvalid
@@ -75,7 +79,10 @@ public enum HermesError: Error, LocalizedError, Sendable {
             return "Connection closed\(reason.map { ": \($0)" } ?? "")."
         case .timeout(let what):
             return "Timed out waiting for \(what)."
-        case .sessionBusy:
+        case .sessionBusy(_, let field):
+            if field == "compression" {
+                return "This chat is compressing its history. Try again in a moment."
+            }
             return "This chat is busy. Stop the current turn, then try again."
         case .branchPointInvalid:
             return "That message can't be branched from. Reload the chat and try again."
