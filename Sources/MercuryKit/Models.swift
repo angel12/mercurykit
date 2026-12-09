@@ -229,9 +229,11 @@ public struct SessionHandle: Sendable, Equatable {
     /// `LiveSessionSnapshot.openRequests`).
     public var openRequests: [ServerRequest]? { ServerRequest.openRequests(in: raw) }
 
-    /// `info.usage` of a resume or `session.info` snapshot (`snapshot_usage`,
+    /// `info.usage` of a resume snapshot (`snapshot_usage`,
     /// `gateway/session_usage.py:357-377`), so a reopened chat starts with
-    /// its prompt-cache deadline. Nil when absent.
+    /// its prompt-cache deadline. Nil when absent. `session.info` is
+    /// different: its usage is at the top-level `result.usage`, not under
+    /// `info`.
     public var snapshotUsage: UsageTick? { UsageTick(usage: raw["info"]?["usage"]) }
 
     /// `todo_state` of a resume result: the agent's list when the session

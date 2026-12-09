@@ -37,9 +37,11 @@ public struct TodoItem: Sendable, Equatable, Identifiable {
         self.parent = parent
     }
 
-    /// Desktop's `parseArray` (`apps/desktop/src/lib/todos.ts:28-41`): an
-    /// item needs a non-empty id (a string, or an integer) and content; a
-    /// parent naming the item itself is dropped.
+    /// Follows Desktop's `parseArray` (`apps/desktop/src/lib/todos.ts:28-41`):
+    /// an item needs a non-empty id (a string, or an integer) and content; a
+    /// parent naming the item itself is dropped. Unlike `parseArray`, which
+    /// drops an item with an unknown status, the kit intentionally keeps it
+    /// as `.unknown(wire)`.
     init?(json: JSONValue) {
         let rawID = json["id"]?.stringValue ?? json["id"]?.intValue.map(String.init)
         guard let id = rawID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,

@@ -110,6 +110,16 @@ struct SessionStatsTests {
         server.receivedFrames.filter { $0["method"]?.stringValue == method }.compactMap { $0["params"] }
     }
 
+    /// Python's `round()` is half-to-even: 12.5 -> 12, 37.5 -> 38.
+    @Test func hitRateRoundsHalfToEvenLikeTheServer() throws {
+        let low = try #require(UsageTick(payload: json(
+            #"{"api_calls":1,"prompt_tokens":8,"cache_read_tokens":1}"#)))
+        #expect(low.cacheHitPercent == 12)
+        let high = try #require(UsageTick(payload: json(
+            #"{"api_calls":1,"prompt_tokens":8,"cache_read_tokens":3}"#)))
+        #expect(high.cacheHitPercent == 38)
+    }
+
     @Test func statsAreAFlatCompleteTick() async throws {
         let (server, connection) = try await connect { method in
             method == "session.stats"

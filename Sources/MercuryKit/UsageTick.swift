@@ -73,7 +73,7 @@ public struct UsageTick: Sendable, Equatable {
 
     private static func hitPercent(prompt: Double?, cacheRead: Double?) -> Int? {
         guard let prompt, let cacheRead, prompt > 0, cacheRead > 0 else { return nil }
-        return max(0, min(100, Int((cacheRead / prompt * 100).rounded())))
+        return max(0, min(100, Int((cacheRead / prompt * 100).rounded(.toNearestOrEven))))
     }
 }
 
