@@ -77,9 +77,10 @@ extension HermesConnection {
             let result = try await mutateSession(
                 sessionID: sessionID, operation: "branch", payload: payload,
                 fenced: executionGenerations[sessionID] != nil)
-            guard let branch = BranchResult(result: result) else {
+            guard var branch = BranchResult(result: result) else {
                 throw HermesError.malformedResponse("session.mutate branch returned no branched_session_id")
             }
+            branch.parentSessionID = sessionID
             return branch
         } catch let HermesError.rpcError(_, message, data) where data?["reason"]?.stringValue == "session_busy" {
             throw HermesError.sessionBusy(message: message, field: data?["field"]?.stringValue)

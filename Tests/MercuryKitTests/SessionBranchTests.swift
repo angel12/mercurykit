@@ -155,6 +155,36 @@ struct SessionBranchTests {
         }
     }
 
+    @Test func theParentIsTheRequestedSessionEvenWhenTheResultOmitsIt() async throws {
+        let (server, connection) = try await connect { _ in
+            #"{"operation":"branch","revision":5,"branched_session_id":"local-def"}"#
+        }
+        defer { server.stop() }
+        let handle = try await connection.createSession()
+
+        let result = try await connection.branchSession(sessionID: handle.runtimeID, throughRowID: nil)
+
+        #expect(result.parentSessionID == handle.runtimeID)
+        #expect(result.branchedSessionID == "local-def")
+    }
+
+    @Test func aResultWithoutABranchedSessionIsMalformed() async throws {
+        let (server, connection) = try await connect { _ in
+            #"{"session_id":"local-abc","operation":"branch","revision":5}"#
+        }
+        defer { server.stop() }
+        let handle = try await connection.createSession()
+
+        do {
+            _ = try await connection.branchSession(sessionID: handle.runtimeID, throughRowID: nil)
+            Issue.record("expected malformedResponse")
+        } catch HermesError.malformedResponse(let why) {
+            #expect(why.contains("branched_session_id"))
+        } catch {
+            Issue.record("unexpected \(error)")
+        }
+    }
+
     @Test func aNonPositiveBoundaryNeverReachesTheServer() async throws {
         let (server, connection) = try await connect { _ in Self.branched }
         defer { server.stop() }
