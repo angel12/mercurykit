@@ -4,13 +4,13 @@ Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.
 
 ## 0.14.0 — agent control
 
-The release adds agent control for Hermes v1.0 (desktop contract 8), canonical wire only: subagent control (`listSubagents` roster with `SubagentRoster.subagents` and `failedDelegations`, `subagentTail`, `steerSubagent` returning `SteerOutcome` `.queued`/`.rejected`, `interruptSubagent`, with `SubagentStatus`) and checkpoints (`listCheckpoints`, `checkpointDiff` with `CheckpointDiff.serverDiffLimit`, `restoreCheckpoint` with `CheckpointRestore`). Their failures are typed on `HermesError` (`emptySteer`, `checkpointRestoreFailed(message:)`, `checkpointNotFound`, `checkpointsUnsupported`).
+The release adds agent control for Hermes v1.0 (desktop contract 8), canonical wire only: subagent control (`listSubagents` roster with `SubagentRoster.subagents` and `failedDelegations`, `subagentTail`, `steerSubagent` returning `SteerOutcome` `.queued`/`.rejected`, `interruptSubagent`, with `SubagentStatus`) and checkpoints (`listCheckpoints`, `checkpointDiff` with `CheckpointDiff.serverDiffLimit`, `restoreCheckpoint` with `CheckpointRestore`). `CheckpointRestore.restoredFiles` is optional (`[String]?`): nil when the result has no `restored_files` key, which means the whole folder was restored with no per-file list; `[]` means nothing needed restoring. `CheckpointDiff.mayBeTruncated` counts Unicode scalars, as the server's 4000 code point cut does. `Checkpoint`, `CheckpointList`, `CheckpointDiff` and `CheckpointRestore` have public memberwise inits, so previews and tests can build them without JSON. Their failures are typed on `HermesError` (`emptySteer`, `checkpointRestoreFailed(message:)`, `checkpointNotFound`, `checkpointsUnsupported`).
 
 `Fixtures/ExternalConsumer.swift` gains `adoptAgentControl`, which uses this API without `@testable`, so `scripts/check-api-constraints.py` compiles it as an external consumer.
 
 ### Live results
 
-Run on 2026-12-08 through Mercury Chat on the iOS simulator against a throwaway `hermes serve` (Hermes v1.0, desktop contract 8): its own `HERMES_HOME` with `checkpoints.enabled: true`, a fake OpenAI-compatible model on loopback (`127.0.0.1`), and a scratch git repo as the working folder. The user's own gateway and `~/.hermes` were not touched. Loopback tests in `SubagentControlTests` (7 tests) and `CheckpointTests` (9 tests) cover the wire shapes and the error mapping.
+Run on 2026-12-08 through Mercury Chat on the iOS simulator against a throwaway `hermes serve` (Hermes v1.0, desktop contract 8): its own `HERMES_HOME` with `checkpoints.enabled: true`, a fake OpenAI-compatible model on loopback (`127.0.0.1`), and a scratch git repo as the working folder. The user's own gateway and `~/.hermes` were not touched. Loopback tests in `SubagentControlTests` (7 tests) and `CheckpointTests` (11 tests) cover the wire shapes and the error mapping.
 
 | Check | Result |
 | - | - |
@@ -21,11 +21,14 @@ Run on 2026-12-08 through Mercury Chat on the iOS simulator against a throwaway 
 | `subagent.tail` | Pass: the child's append-only log streamed while it ran |
 | `subagent.steer` | Pass: `.queued`; the server log showed the steer delivered after the child's current tool call |
 | `subagent.interrupt` | Pass: returned `true`; the child's running terminal call was interrupted (`exit_code` 130) and its turn ended `interrupted_by_user` |
-| Finished child's tail | Note: once the child ends, `subagent.tail` comes back unavailable, so a client that wants to keep the last output has to hold on to it |
+| Finished child's tail | Note: once the child ends, `subagent.tail` comes back unavailable, so a client that wants to keep the last output has to hold on to it. Mercury Chat keeps the last available tail and stops polling once the child finishes |
+| Ledger-empty restore | Note (from the server source, not run live): when the agent-write ledger is empty, the server falls back to a plain checkout of the whole tree, and the result has only `restored_to`, `reason` and `directory`. It lists no files, so `restoredFiles` is nil, and the safe-mode promise doesn't apply on that path. `CheckpointTests` covers the shape |
+| Failed delegations | Note: v1.0's canonical `subagent.list` always returns an empty `delegations`, so `failedDelegations` is empty there. The decoding stays for servers that fill it |
+| Restore `session_busy` | Note: the server can raise `session_busy` from the chat rewind after the files were already restored. The kit doc on `restoreCheckpoint` says so; Mercury Chat reloads the checkpoint list and says files may already be restored |
 
 ### Verified
 
-- `swift test`: **MercuryKit 785 tests / 100 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
+- `swift test`: **MercuryKit 787 tests / 100 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
 - `scripts/check-api-constraints.py`: PASS: VoiceClientConfig rejects Encodable; PASS: VoiceClientConfig rejects Decodable; PASS: external consumer imports and required helper API.
 
 ### Not run or pending
