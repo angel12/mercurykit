@@ -16,14 +16,14 @@ The release adds session tools for Hermes v1.0 (desktop contract 8): canonical b
 | - | - |
 | Branch from a just-finished reply (`persisted_turn` row IDs) | Pass: offered on the reply that just streamed with no reload; the branch held the chat through that reply |
 | Branch from an older reply | Pass: branching the 2nd of 6 replies (loaded from history) gave a chat with exactly the first 4 messages |
-| Whole-chat branch of a session the socket never opened (mutation-snapshot fences) | Pass: after an app relaunch, the first attempt succeeded; the server row carries the right `parent_session_id`. The snapshot request itself isn't visible live (no HTTP access log); unit tests cover it |
+| Whole-chat branch of a session the socket never opened (mutation-snapshot fences) | Pass: after an app relaunch, the first attempt succeeded; the server row carries the right `parent_session_id`. The snapshot request itself isn't visible live (no HTTP access log); loopback tests in `SessionBranchTests` cover it: the `mutation-snapshot?profile=` GET, the seeded `expected_revision`/`expected_generation`/`profile` on `session.mutate`, the `exists:false` 404 and a backend without the route |
 | `session_busy` refusal | Pass: refused while a turn ran; surfaced as `sessionBusy`; the case now carries the server's message and `field` |
 | `session.worktrees` from a terminal `workdir` | Pass: a turn ran `terminal` in a repo and its linked worktree; both came back with branch, owner and path |
 | `session.account_usage` with no plan provider | Pass: empty result; no provider on `model.options` carried usage |
 
 ### Verified
 
-- `swift test`: **MercuryKit 759 tests / 98 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
+- `swift test`: **MercuryKit 769 tests / 98 suites** and **MercuryVoiceEngine 338 / 49**, all passing (after the final-review fixes: the `remainingPercent` clamp, cold-session branch tests, coalesced overlapping branches, `invalid_params` only for a boundary row, `sessionBusy(message:field:)`, the requested parent id and the child's profile).
 - `scripts/check-api-constraints.py`: PASS: VoiceClientConfig rejects Encodable; PASS: VoiceClientConfig rejects Decodable; PASS: external consumer imports and required helper API.
 
 ### Not run or pending
