@@ -323,6 +323,7 @@ public actor HermesConnection {
         "prompt.cancel", "prompt.resolve_unknown", "prompt.steer_queued", "prompt.replace_queued",
         "prompt.resume_queue",
         "session.interrupt", "session.events.since", "session.mutate", "session.stats",
+        "session.account_usage",
         "approval.respond", "clarify.respond",
         // canonical contracts declaring profile
         "session.steer", "session.redirect", "config.set", "config.get", "image.attach_bytes",

@@ -42,6 +42,10 @@ public struct ModelOptions: Sendable, Equatable {
         public var authenticated: Bool
         public var isCurrent: Bool
         public var warning: String?
+        /// Plan usage windows (Codex-style providers); nil when not reported.
+        public var usage: ProviderUsage? = nil
+        /// An active rate limit; nil when not limited.
+        public var limit: ProviderLimit? = nil
         public var id: String { slug }
     }
 
@@ -60,7 +64,9 @@ public struct ModelOptions: Sendable, Equatable {
                 // Older rows omit the flag; treat absence as usable, like Desktop.
                 authenticated: row["authenticated"]?.boolValue ?? true,
                 isCurrent: row["is_current"]?.boolValue ?? false,
-                warning: row["warning"]?.stringValue)
+                warning: row["warning"]?.stringValue,
+                usage: ProviderUsage(json: row["usage"]),
+                limit: ProviderLimit(json: row["limit"]))
         }
         currentModel = result["model"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         currentProvider = result["provider"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }

@@ -111,3 +111,25 @@ extension GatewayEvent {
         return PersistedTurn(json: payload["persisted_turn"])
     }
 }
+
+// MARK: - Account usage
+
+/// `session.account_usage`: the provider's plan-usage report as display
+/// lines. Nous fields (`nous_lines`, `nous_usage`) are out of scope.
+public struct AccountUsage: Sendable, Equatable {
+    public var lines: [String]
+
+    public init(result: JSONValue) {
+        lines = (result["lines"]?.arrayValue ?? []).compactMap(\.stringValue)
+    }
+}
+
+extension HermesConnection {
+    /// Canonical only: throws -32601 (`isMethodNotFound`) on the legacy wire.
+    public func accountUsage(sessionID: String) async throws -> AccountUsage {
+        try requireAuthority("session.account_usage")
+        let result = try await request(
+            "session.account_usage", params: ["session_id": .string(sessionID)])
+        return AccountUsage(result: result)
+    }
+}
