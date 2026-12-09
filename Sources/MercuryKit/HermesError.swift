@@ -10,6 +10,12 @@ public enum HermesError: Error, LocalizedError, Sendable {
     case malformedResponse(String)
     case connectionClosed(String?)
     case timeout(String)
+    /// A canonical `session.mutate` refused because the session is running a
+    /// turn (code 4001, `data.reason` `session_busy`). Nothing changed.
+    case sessionBusy
+    /// A branch the server refused as `invalid_params` (the boundary row is
+    /// not in the session), or a non-positive row id caught locally.
+    case branchPointInvalid
 
     public var errorDescription: String? {
         switch self {
@@ -69,6 +75,10 @@ public enum HermesError: Error, LocalizedError, Sendable {
             return "Connection closed\(reason.map { ": \($0)" } ?? "")."
         case .timeout(let what):
             return "Timed out waiting for \(what)."
+        case .sessionBusy:
+            return "This chat is busy. Stop the current turn, then try again."
+        case .branchPointInvalid:
+            return "That message can't be branched from. Reload the chat and try again."
         }
     }
 
@@ -157,6 +167,10 @@ public enum HermesError: Error, LocalizedError, Sendable {
     /// closes the socket and reconnects the ordinary way. Retry the call
     /// once the connection is ready again.
     public var isBackendRetiring: Bool { rpcCode == RPCCode.backendRetiring }
+
+    /// -32601: the server has no such method (an older backend, or a
+    /// canonical-only call on the legacy wire). Hide the surface.
+    public var isMethodNotFound: Bool { rpcCode == RPCCode.methodNotFound }
 
     private var rpcCode: Int? {
         guard case .rpcError(let code, _, _) = self else { return nil }
