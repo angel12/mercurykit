@@ -230,3 +230,45 @@ func adoptTranscriptPolish(connection: HermesConnection, row: JSONValue, handle:
     }
     _ = PluginCard(payload: row)?.directiveName
 }
+
+// Session tools (0.13.0) API an app uses without @testable.
+func adoptSessionTools(connection: HermesConnection, row: JSONValue, event: GatewayEvent) async throws {
+    let branch = try await connection.branchSession(sessionID: "s1", throughRowID: 3, profile: nil)
+    _ = (branch.parentSessionID, branch.branchedSessionID, branch.copiedMessages, branch.revision)
+    _ = BranchResult(result: row)
+    if let summary = SessionSummary(json: row) {
+        _ = (summary.parentSessionID, summary.branchedFrom, summary.resetFrom, summary.forkAfterRowID)
+        _ = (summary.firstBranchMessage, summary.lineageRootID, summary.lineageIDs, summary.titleSource)
+        _ = (summary.source, summary.isInternalChild)
+    }
+    if let turn = event.persistedTurn {
+        _ = (turn.rowIDs, turn.complete, turn.userRowID, turn.finalAssistantRowID, turn.userRowIDs, turn.submissionID)
+    }
+    _ = PersistedTurn(json: row)
+    let errors: [HermesError] = [
+        .sessionBusy(message: "session_busy"), .sessionBusy(message: nil, field: "compression"),
+        .branchPointInvalid,
+    ]
+    _ = errors.map(\.isMethodNotFound)
+    if case .sessionBusy(let message, let field)? = errors.first { _ = (message, field) }
+
+    for provider in ModelOptions(result: row).providers {
+        if let usage = provider.usage {
+            _ = (usage.tightestWindow, usage.tightestWindow(activeAt: Date()), usage.accounts?.count)
+            for window in usage.windows {
+                _ = (window.label, window.usedPercent, window.remainingPercent, window.resetsAt, window.scope)
+            }
+            for account in usage.accounts ?? [] {
+                switch account.state {
+                case .ready, .limited, .unknown, .unavailable:
+                    _ = (account.id, account.label, account.windows, account.resetsAt)
+                }
+            }
+        }
+        if let limit = provider.limit { _ = (limit.scope, limit.isAccountWide, limit.resetsAt, limit.models) }
+    }
+    _ = try await connection.accountUsage(sessionID: "s1").lines
+    for worktree in try await connection.sessionWorktrees(sessionID: "s1") {
+        _ = (worktree.path, worktree.branch, worktree.repo, worktree.subagentID, worktree.goal, worktree.id)
+    }
+}

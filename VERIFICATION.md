@@ -1,6 +1,35 @@
 # Standalone MercuryKit verification
 
-Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` and `0.12.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0`, `0.12.0` and `0.13.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+
+## Session tools (`feat/v1-session-tools`, `0.13.0`)
+
+Run on 2026-12-08 against a throwaway `hermes serve` (Hermes v1.0, desktop contract 8): its own `HERMES_HOME` and a fake OpenAI-compatible model on loopback (`127.0.0.1`). The user's own gateway and `~/.hermes` were not touched.
+
+The release adds session tools for Hermes v1.0 (desktop contract 8): canonical branching (`branchSession`, with `sessionBusy`/`branchPointInvalid`), branch lineage on session rows (`parentSessionID`, `branchedFrom`, `forkAfterRowID`, `firstBranchMessage`, `titleSource`, ...), `persisted_turn` on `message.complete`, plan usage on `model.options` providers (`ProviderUsage`, `ProviderLimit`) with `session.account_usage`, and `session.worktrees`.
+
+`HermesError.sessionBusy(message: String?, field: String? = nil)` carries the server's message and the refusal's `data.field`. A held compression lease (`field == "compression"`) gets its own copy ("This chat is compressing its history. Try again in a moment."), because stopping the turn doesn't end it. Match it as `.sessionBusy` or `.sessionBusy(let message, let field)`.
+
+### Live results
+
+| Check | Result |
+| - | - |
+| Branch from a just-finished reply (`persisted_turn` row IDs) | Pass: offered on the reply that just streamed with no reload; the branch held the chat through that reply |
+| Branch from an older reply | Pass: branching the 2nd of 6 replies (loaded from history) gave a chat with exactly the first 4 messages |
+| Whole-chat branch of a session the socket never opened (mutation-snapshot fences) | Pass: after an app relaunch, the first attempt succeeded; the server row carries the right `parent_session_id`. The snapshot request itself isn't visible live (no HTTP access log); loopback tests in `SessionBranchTests` cover it: the `mutation-snapshot?profile=` GET, the seeded `expected_revision`/`expected_generation`/`profile` on `session.mutate`, the `exists:false` 404 and a backend without the route |
+| `session_busy` refusal | Pass: refused while a turn ran; surfaced as `sessionBusy`; the case now carries the server's message and `field` |
+| `session.worktrees` from a terminal `workdir` | Pass: a turn ran `terminal` in a repo and its linked worktree; both came back with branch, owner and path |
+| `session.account_usage` with no plan provider | Pass: empty result; no provider on `model.options` carried usage |
+
+### Verified
+
+- `swift test`: **MercuryKit 769 tests / 98 suites** and **MercuryVoiceEngine 338 / 49**, all passing (after the final-review fixes: the `remainingPercent` clamp, cold-session branch tests, coalesced overlapping branches, `invalid_params` only for a boundary row, `sessionBusy(message:field:)`, the requested parent id and the child's profile).
+- `scripts/check-api-constraints.py`: PASS: VoiceClientConfig rejects Encodable; PASS: VoiceClientConfig rejects Decodable; PASS: external consumer imports and required helper API.
+
+### Not run or pending
+
+- Real plan windows (no plan provider on the throwaway home).
+- Tag after the user merges.
 
 ## Transcript polish (`feat/v1-transcript-polish`, `0.12.0`)
 

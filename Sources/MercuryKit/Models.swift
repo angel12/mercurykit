@@ -66,6 +66,26 @@ public struct SessionSummary: Sendable, Equatable, Hashable, Identifiable {
     public var pinned: Bool
     public var updatedAt: Date?
     public var messageCount: Int?
+    /// Branch and lineage cells (REST `/api/profiles/sessions` rows and
+    /// `projects.tree` rows, hermes v1.0). Nil or empty on older servers.
+    public var parentSessionID: String?
+    /// `_branched_from`: the session this one was branched from.
+    public var branchedFrom: String?
+    /// `_reset_from`: set on a `/new`-style reset, which never nests.
+    public var resetFrom: String?
+    /// `fork_after_row_id`: the parent's last copied row (0 = before the first).
+    public var forkAfterRowID: Int?
+    /// `first_branch_message`: the first message written after the fork.
+    public var firstBranchMessage: String?
+    public var lineageRootID: String?
+    /// `_lineage_ids`: this row's own compression lineage (never a parent).
+    public var lineageIDs: [String] = []
+    /// `title_source`: `derived`, `llm` or `user`; nil when the row doesn't say.
+    public var titleSource: String?
+    /// `source`: `desktop`, `cli`, `subagent`, `cron`, …
+    public var source: String?
+    /// `is_internal_child`: a helper session that never nests as a branch.
+    public var isInternalChild: Bool = false
 
     public var id: String { storedID }
 
@@ -85,6 +105,19 @@ public struct SessionSummary: Sendable, Equatable, Hashable, Identifiable {
         self.profile = json["profile"]?.stringValue
         self.pinned = json["pinned"]?.truthy ?? false
         self.messageCount = json["message_count"]?.intValue
+        let text = { (key: String) -> String? in
+            json[key]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        self.parentSessionID = text("parent_session_id")
+        self.branchedFrom = text("_branched_from")
+        self.resetFrom = text("_reset_from")
+        self.forkAfterRowID = json["fork_after_row_id"]?.intValue
+        self.firstBranchMessage = text("first_branch_message")
+        self.lineageRootID = text("_lineage_root_id")
+        self.lineageIDs = (json["_lineage_ids"]?.arrayValue ?? []).compactMap(\.stringValue)
+        self.titleSource = text("title_source")
+        self.source = text("source")
+        self.isInternalChild = json["is_internal_child"]?.truthy ?? false
         // Timestamps arrive as epoch seconds or ISO strings depending on
         // surface; accept both.
         if let epoch = (json["updated_at"] ?? json["last_active"] ?? json["created_at"])?

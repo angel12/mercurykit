@@ -257,7 +257,10 @@ public struct HermesRESTClient: Sendable {
         }
     }
 
-    private func sessionMutationIdentity(
+    /// The fences for `storedID` from the mutation snapshot, or nil on a
+    /// backend without the route. Also seeds `HermesConnection.branchSession`
+    /// for a session this socket never opened.
+    func sessionMutationIdentity(
         storedID: String, profile: String?
     ) async throws -> SessionMutationIdentity? {
         let snapshot: JSONValue

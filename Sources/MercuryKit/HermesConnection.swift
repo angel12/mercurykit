@@ -120,6 +120,11 @@ public actor HermesConnection {
     /// `request` stamps it (see `profileScopedMethods`). Unlike the maps
     /// above it survives reconnects: a session's profile never changes.
     var sessionProfiles: [String: String] = [:]
+    /// `branchSession` calls in flight, by `(sessionID, throughRowID)`. An
+    /// overlapping call for the same branch point awaits the first instead
+    /// of committing a second branch (`mutateSession`'s revision-conflict
+    /// retry would otherwise turn the overlap into a duplicate chat).
+    var branchesInFlight: [BranchPoint: Task<BranchResult, any Error>] = [:]
     /// The newest event `seq` seen per session (by the session id events
     /// carry), the cursors `client.hello` asks the backend to replay from.
     /// Survives reconnects; dropped when the session is closed or the
@@ -323,10 +328,12 @@ public actor HermesConnection {
         "prompt.cancel", "prompt.resolve_unknown", "prompt.steer_queued", "prompt.replace_queued",
         "prompt.resume_queue",
         "session.interrupt", "session.events.since", "session.mutate", "session.stats",
+        "session.account_usage",
         "approval.respond", "clarify.respond",
         // canonical contracts declaring profile
         "session.steer", "session.redirect", "config.set", "config.get", "image.attach_bytes",
         "session.export", "shell.exec", "command.observe", "rollback.session_diff", "inbox.read",
+        "session.worktrees",
         // non-canonical, legacy contract declares profile
         "slash.exec", "command.dispatch", "complete.slash", "prompt.btw",
         "file.attach", "model.options",
