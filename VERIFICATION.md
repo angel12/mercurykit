@@ -1,6 +1,17 @@
 # Standalone MercuryKit verification
 
-Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.14.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.15.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+
+## 0.15.0 — goal control and unsaved replies
+
+The release follows Hermes v1.0.4 (desktop contract still 8, all additive). Goal control works on both the legacy and the canonical wire, which take the same params: `sessionControl(sessionID:)` reads `session.control.read`; `performGoalAction(_:sessionID:)` sends `session.control` with a `GoalAction` (`goal.pause`, `goal.resume`, `goal.clear`, `goal.unwait`) and returns `SessionControlOutcome` (the resulting state, plus the command's line from `dispatch`); `SessionControlState(event:)` decodes `session.control.update`. `GoalSnapshot` keeps the goal's title, status, turn counts, subgoals and pause reason. `isBudgetSpent` is Desktop's `goalBudgetSpent`: a goal that is paused, not waiting, and whose `paused_reason` starts with `turn budget exhausted`. On v1.0.4 a `goal.resume` then starts a fresh round of `max_turns`. Loop and heartbeat state ride the same snapshot but are not decoded yet. `GatewayEvent.unsavedCause` and `completionWarning` read `message.complete`'s `unsaved` and `warning`, which both wires send when the session store did not take the reply.
+
+`Fixtures/ExternalConsumer.swift` gains `adoptSessionControl`. `SessionControlTests` (7 tests) covers decoding, the budget rule, the update event, the dispatch line and the wire params on a loopback gateway. Not run live against a backend.
+
+### Verified
+
+- `swift test`: **MercuryKit 794 tests / 101 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
+- `scripts/check-api-constraints.py`: pass.
 
 ## 0.14.0 — agent control
 

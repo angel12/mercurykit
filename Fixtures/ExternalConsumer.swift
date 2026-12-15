@@ -313,3 +313,19 @@ func adoptAgentControl(connection: HermesConnection, row: JSONValue) async throw
                                  .checkpointsUnsupported]
     _ = errors.map(\.errorDescription)
 }
+
+func adoptSessionControl(connection: HermesConnection, event: GatewayEvent, control: JSONValue) async throws {
+    let state = try await connection.sessionControl(sessionID: "s1")
+    _ = (state.revision, SessionControlState(control: control), SessionControlState(event: event), SessionControlState())
+    if let goal = state.goal {
+        _ = (goal.title, goal.status.rawValue, goal.turnsUsed, goal.maxTurns, goal.subgoals)
+        _ = (goal.pausedReason, goal.lastVerdict, goal.lastReason, goal.isWaiting, goal.isBudgetSpent)
+    }
+    _ = GoalSnapshot(title: "g", status: .active)
+    _ = [GoalStatus.active, .paused, .done]
+    for action in GoalAction.allCases {
+        let outcome = try await connection.performGoalAction(action, sessionID: "s1")
+        _ = (outcome.state, outcome.message)
+    }
+    _ = (event.unsavedCause, event.completionWarning, GatewayEvent.Kind.sessionControlUpdate)
+}
