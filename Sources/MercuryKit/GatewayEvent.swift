@@ -105,6 +105,9 @@ public struct GatewayEvent: Sendable, Equatable {
         /// The gateway's cron store changed (job added/removed/paused/fired) —
         /// empty payload, refetch to see what.
         public static let cronChanged = "cron.changed"
+        /// A live session's goal / loop / heartbeat state changed: `{control}`
+        /// (`SessionControlState(event:)`).
+        public static let sessionControlUpdate = "session.control.update"
         public static let notificationShow = "notification.show"
         /// Withdraws the notice a `notification.show` with the same `key` set.
         public static let notificationClear = "notification.clear"
