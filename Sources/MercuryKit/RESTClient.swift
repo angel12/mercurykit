@@ -505,6 +505,50 @@ public struct HermesRESTClient: Sendable {
         return (response.statusCode, json)
     }
 
+    /// Download a non-JSON body to a temporary file the caller must move or
+    /// delete. Same auth rules as `performAuthenticated`: one 401 refresh and
+    /// retry. A non-2xx status throws `.httpError` with the server's detail.
+    func performAuthenticatedDownload(_ request: URLRequest) async throws -> URL {
+        func attempt() async throws -> (URL, HTTPURLResponse, [String: String]) {
+            var authed = request
+            let headers = await authenticator.authHeaders()
+            for (key, value) in headers { authed.setValue(value, forHTTPHeaderField: key) }
+            let (file, response) = try await urlSession.download(for: authed)
+            guard let http = response as? HTTPURLResponse else {
+                try? FileManager.default.removeItem(at: file)
+                throw HermesError.malformedResponse("not an HTTP response")
+            }
+            // The system deletes `file` when this call returns: claim it.
+            let kept = FileManager.default.temporaryDirectory
+                .appendingPathComponent("mercurykit-download-\(UUID().uuidString)")
+            try FileManager.default.moveItem(at: file, to: kept)
+            return (kept, http, headers)
+        }
+        var (file, response, headers) = try await attempt()
+        if response.statusCode == 401 {
+            try? FileManager.default.removeItem(at: file)
+            let sentToken = headers["Authorization"].map { String($0.dropFirst("Bearer ".count)) }
+            guard try await authenticator.recoverFromUnauthorized(sentAccessToken: sentToken) else {
+                throw HermesError.unauthorized
+            }
+            (file, response, headers) = try await attempt()
+        }
+        switch response.statusCode {
+        case 200..<300:
+            return file
+        case 401:
+            try? FileManager.default.removeItem(at: file)
+            throw HermesError.unauthorized
+        default:
+            let data = (try? Data(contentsOf: file)) ?? Data()
+            try? FileManager.default.removeItem(at: file)
+            let detail =
+                HTTPErrorDetail.restJSONDetail(data)
+                ?? HTTPErrorDetail.displayed(String(decoding: data.prefix(4096), as: UTF8.self))
+            throw HermesError.httpError(status: response.statusCode, detail: detail)
+        }
+    }
+
     private func perform(_ request: URLRequest) async throws -> JSONValue {
         try await HermesHTTP.performJSON(request, on: urlSession)
     }

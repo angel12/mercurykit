@@ -329,3 +329,11 @@ func adoptSessionControl(connection: HermesConnection, event: GatewayEvent, cont
     }
     _ = (event.unsavedCause, event.completionWarning, GatewayEvent.Kind.sessionControlUpdate)
 }
+
+func adoptMediaAttachments(connection: HermesConnection, rest: HermesRESTClient) async throws {
+    let clip = try await connection.attachMediaBytes(sessionID: "s1", base64: "AA==", filename: "a.m4a")
+    _ = (clip.kind, clip.path, clip.mime, clip.count, MediaAttachment(kind: .video, path: "/p"))
+    _ = (MediaKind(filename: "a.mov"), MediaKind.audioExtensions, MediaKind.videoExtensions, MediaKind.maxUploadBytes)
+    _ = MediaKind.allCases.map(\.rawValue)
+    try await rest.downloadMediaFile(path: "/p", profile: nil, to: URL(fileURLWithPath: "/tmp/a.m4a"))
+}
