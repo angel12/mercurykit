@@ -53,6 +53,14 @@ public struct MediaAttachment: Sendable, Equatable {
     }
 }
 
+extension MediaAttachment {
+    /// The entry naming this clip in a submit's `attachments`. The gateway
+    /// always reports a clip's type; the kind stands in if it ever doesn't.
+    public var stagedUpload: StagedUpload {
+        StagedUpload(path: path, mime: mime ?? "\(kind.rawValue)/\((path as NSString).pathExtension)")
+    }
+}
+
 extension HermesConnection {
     /// `media.attach_bytes`: stage an audio file or video. `filename` must
     /// carry one of `MediaKind`'s extensions; the server refuses anything

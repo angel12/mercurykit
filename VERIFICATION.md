@@ -2,17 +2,19 @@
 
 Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.16.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
 
-## 0.16.0 — audio and video clips
+## 0.16.0 — audio and video clips, explicit attachments
 
 The release follows Hermes v1.0.4 (desktop contract still 8, all additive). `attachMediaBytes(sessionID:base64:filename:)` sends `media.attach_bytes` and returns `MediaAttachment` (kind, staged path, mime, count). The staged path is the `image.detach` key, as for an image; the next `prompt.submit` takes the clip. The file name's extension decides the kind on the server, so `MediaKind(filename:)` uses the same lists (`AUDIO_EXTENSIONS` / `VIDEO_EXTENSIONS` in `agent/media_input.py`). The server caps one clip at 64 MiB (`MediaKind.maxUploadBytes`). A backend before v1.0.4 answers -32601. `media.attach_bytes` joins the profile-scoped methods. `HermesRESTClient.downloadMediaFile(path:profile:to:)` downloads `GET /api/files/stream?path=&profile=` with the usual auth (one 401 refresh) to a file; a missing clip throws `httpError(status: 404, …)`.
 
 Probed against a throwaway v1.0.4 `hermes serve`: `media.attach_bytes` staged a WAV as `kind: audio`; `/api/files/stream` served both the staged path and the path the stored row names (under `cache/documents/native-inputs/`) with the session-token header, with and without `session_id`, and answered 404 `Path not found` for a missing path.
 
-`Fixtures/ExternalConsumer.swift` gains `adoptMediaAttachments`. `MediaAttachmentsTests` (7 tests) covers the kind lists, the wire params and result, an unconfirmed attach, the profile scoping, and the download's path, token, body and 404.
+Explicit attachments fix a leak on the session authority. There a `mobile` client is a plain-submit client: staged uploads queue for the next `prompt.submit`, and `image.detach` answers 4001 on the relayed socket, so an image or clip staged by a send that then failed rode on the user's next message (reproduced on v1.0.4: a later text-only submit stored `plain text` plus the orphan's `@image:` line). A session-authority socket now sends `runtime.describe` after `gateway.ready`, which makes it an explicit-attachments client (`explicit_attachments_client`): staged uploads no longer queue, and only a submit's `attachments: [{path, mime}]` attaches. `submit(…, attachments:)` sends that list when it is non-empty (the authority refuses an empty one); `ImageAttachment.mime`/`stagedUpload` and `MediaAttachment.stagedUpload` build the entries. The legacy wire is unchanged: no `runtime.describe`, no list. Probed on v1.0.4: after `runtime.describe` the same text-only submit stored only `plain text`, and a clip named in `attachments` was stored with its note.
+
+`Fixtures/ExternalConsumer.swift` gains `adoptMediaAttachments`. `SessionAuthorityWireTests` gains 3 tests (the describe on an authority socket, none on a legacy one, and the list on submit). `MediaAttachmentsTests` (7 tests) covers the kind lists, the wire params and result, an unconfirmed attach, the profile scoping, and the download's path, token, body and 404.
 
 ### Verified
 
-- `swift test`: **MercuryKit 801 tests / 102 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
+- `swift test`: **MercuryKit 804 tests / 102 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
 - `scripts/check-api-constraints.py`: pass.
 
 ## 0.15.0 — goal control and unsaved replies

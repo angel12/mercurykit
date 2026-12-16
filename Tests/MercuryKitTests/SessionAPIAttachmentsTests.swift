@@ -34,7 +34,7 @@ struct SessionAPIAttachmentsTests {
             box.record(frame)
             server.respond(
                 id: id,
-                result: #"{"attached": true, "path": "/tmp/img/photo.jpg", "count": 1}"#)
+                result: #"{"attached": true, "path": "/tmp/img/photo.jpg", "count": 1, "mime": "image/jpeg"}"#)
         })
         defer { server.stop() }
         let connection = try await readyConnection(port: server.port)
@@ -44,6 +44,7 @@ struct SessionAPIAttachmentsTests {
 
         #expect(attachment.path == "/tmp/img/photo.jpg")
         #expect(attachment.count == 1)
+        #expect(attachment.stagedUpload == StagedUpload(path: "/tmp/img/photo.jpg", mime: "image/jpeg"))
         let frame = box.last
         #expect(frame?["method"]?.stringValue == "image.attach_bytes")
         #expect(frame?["params"]?["session_id"]?.stringValue == "ab12")

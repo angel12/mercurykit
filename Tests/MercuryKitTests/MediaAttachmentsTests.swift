@@ -68,6 +68,9 @@ struct MediaAttachmentsTests {
                 == MediaAttachment(
                     kind: .video, path: "/h/cache/images/clip_ab.mov", mime: "video/quicktime",
                     count: 2))
+        #expect(clip.stagedUpload == StagedUpload(path: "/h/cache/images/clip_ab.mov", mime: "video/quicktime"))
+        #expect(
+            MediaAttachment(kind: .audio, path: "/h/clip_x.m4a").stagedUpload.mime == "audio/m4a")
         let frame = box.last
         #expect(frame?["method"]?.stringValue == "media.attach_bytes")
         #expect(frame?["params"]?["session_id"]?.stringValue == "s1")

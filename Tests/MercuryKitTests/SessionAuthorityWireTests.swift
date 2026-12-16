@@ -197,6 +197,52 @@ struct SessionAuthorityWireTests {
         await connection.stop()
     }
 
+    // MARK: Explicit attachments
+
+    @Test func authoritySocketClaimsExplicitAttachments() async throws {
+        let (server, connection) = try await connect(authority: true, answer: Self.authorityAnswers)
+        defer { server.stop() }
+        #expect(await transportEventually { !params(server, "runtime.describe").isEmpty })
+        #expect(params(server, "runtime.describe").first == .object([:]))
+        await connection.stop()
+    }
+
+    @Test func legacySocketNeverSendsRuntimeDescribe() async throws {
+        let (server, connection) = try await connect(authority: false) { _ in #"{"status":"streaming"}"# }
+        defer { server.stop() }
+        try await connection.submitPrompt(sessionID: "rt-1", text: "hi")
+        try await connection.submit(
+            sessionID: "rt-1", text: "with",
+            attachments: [StagedUpload(path: "/h/cache/images/a.png", mime: "image/png")])
+        #expect(params(server, "runtime.describe").isEmpty)
+        // The legacy wire drains its own staged queue: no list goes out.
+        #expect(params(server, "prompt.submit").allSatisfy { $0["attachments"] == nil })
+        await connection.stop()
+    }
+
+    @Test func authoritySubmitNamesItsAttachments() async throws {
+        let (server, connection) = try await connect(authority: true, answer: Self.authorityAnswers)
+        defer { server.stop() }
+        try await connection.submit(
+            sessionID: "local-abc", text: "look",
+            attachments: [
+                StagedUpload(path: "/h/cache/images/a.png", mime: "image/png"),
+                StagedUpload(path: "/h/cache/images/clip_b.wav", mime: "audio/wav"),
+            ])
+        try await connection.submit(sessionID: "local-abc", text: "plain")
+        let submits = params(server, "prompt.submit")
+        #expect(submits.count == 2)
+        #expect(
+            submits.first?["attachments"]
+                == .array([
+                    ["path": "/h/cache/images/a.png", "mime": "image/png"],
+                    ["path": "/h/cache/images/clip_b.wav", "mime": "audio/wav"],
+                ]))
+        // The authority refuses an empty list: a plain send leaves it out.
+        #expect(submits.last?["attachments"] == nil)
+        await connection.stop()
+    }
+
     @Test func interruptUsesTheNewestGenerationFromEventFrames() async throws {
         let (server, connection) = try await connect(authority: true, answer: Self.authorityAnswers)
         defer { server.stop() }
