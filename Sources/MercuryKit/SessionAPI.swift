@@ -36,11 +36,34 @@ public struct ImageAttachment: Sendable, Equatable {
     public var path: String
     /// How many images are now staged on the session.
     public var count: Int?
+    /// The staged image's type, as the gateway sniffed it; nil from a
+    /// backend that doesn't say.
+    public var mime: String?
 
-    public init(path: String, count: Int? = nil) {
+    public init(path: String, count: Int? = nil, mime: String? = nil) {
         self.path = path
         self.count = count
+        self.mime = mime
     }
+
+    /// The entry naming this image in a submit's `attachments`, when the
+    /// gateway said its type.
+    public var stagedUpload: StagedUpload? { mime.map { StagedUpload(path: path, mime: $0) } }
+}
+
+/// One staged upload a session-authority `prompt.submit` names in its
+/// `attachments` list (`[{path, mime}]`): an image from `image.attach_bytes`
+/// or a clip from `media.attach_bytes`.
+public struct StagedUpload: Sendable, Equatable {
+    public var path: String
+    public var mime: String
+
+    public init(path: String, mime: String) {
+        self.path = path
+        self.mime = mime
+    }
+
+    var wire: JSONValue { ["path": .string(path), "mime": .string(mime)] }
 }
 
 /// Result of `file.attach`: the staged file plus the `@file:` directive
@@ -248,6 +271,10 @@ extension HermesConnection {
         ).status
     }
 
+    /// `attachments` names the uploads this send staged; only a
+    /// session-authority socket sends it (the legacy wire drains its staged
+    /// queue on submit, and `image.detach` works there).
+    ///
     /// `submitPrompt` with the whole receipt. Since v0.22.0 one gateway owns
     /// each session: when it is already running a turn in this chat (a bot,
     /// cron, the CLI or Desktop), the server queues the prompt in that
@@ -262,7 +289,7 @@ extension HermesConnection {
     /// legacy wire; minted per call when nil.
     public func submit(
         sessionID: String, text: String, interrupted: Bool = false, voiceTurn: Bool = false,
-        submissionID: String? = nil
+        submissionID: String? = nil, attachments: [StagedUpload] = []
     ) async throws -> PromptSubmission {
         var params: [String: JSONValue] = [
             "session_id": .string(sessionID),
@@ -273,6 +300,10 @@ extension HermesConnection {
             // The authority knows voice_turn, so there is no retry to make;
             // the submission id is what makes the admission idempotent.
             if voiceTurn { params["voice_turn"] = .bool(true) }
+            // The authority refuses an empty list, so a plain send leaves it
+            // out; as an explicit-attachments client (`runtime.describe`) it
+            // then attaches nothing.
+            if !attachments.isEmpty { params["attachments"] = .array(attachments.map(\.wire)) }
             let receipt = try await request(
                 "prompt.submit",
                 params: .object(
@@ -327,7 +358,8 @@ extension HermesConnection {
         else {
             throw HermesError.malformedResponse("image.attach_bytes did not confirm attachment")
         }
-        return ImageAttachment(path: path, count: result["count"]?.intValue)
+        return ImageAttachment(
+            path: path, count: result["count"]?.intValue, mime: result["mime"]?.stringValue)
     }
 
     /// `image.detach` — unstage one attached image. Called on failed sends so

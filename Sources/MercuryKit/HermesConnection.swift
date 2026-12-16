@@ -332,6 +332,7 @@ public actor HermesConnection {
         "approval.respond", "clarify.respond",
         // canonical contracts declaring profile
         "session.steer", "session.redirect", "config.set", "config.get", "image.attach_bytes",
+        "media.attach_bytes",
         "session.export", "shell.exec", "command.observe", "rollback.session_diff", "inbox.read",
         "rollback.list", "rollback.diff", "rollback.restore",
         "session.worktrees",
@@ -558,6 +559,7 @@ public actor HermesConnection {
                 publish(.phase(.ready(isReconnect: everConnected)))
                 everConnected = true
                 announceIdentity(on: client)
+                if speaksSessionAuthority { claimExplicitAttachments(on: client) }
             } else {
                 gateway = client
                 sendsVoiceTurn = true
@@ -573,6 +575,7 @@ public actor HermesConnection {
                 publish(.phase(.ready(isReconnect: everConnected)))
                 everConnected = true
                 announceIdentity(on: client)
+                if speaksSessionAuthority { claimExplicitAttachments(on: client) }
                 events = await client.events()
                 if let supervisorCheckpoint { await supervisorCheckpoint(.eventsSubscribed) }
             }
@@ -815,6 +818,22 @@ public actor HermesConnection {
         Task {
             _ = try? await client.request(
                 "client.capabilities", params: params, timeout: Self.capabilitiesTimeout)
+        }
+    }
+
+    /// `runtime.describe` on a fresh session-authority socket. Besides the
+    /// runtime description, it makes this socket an explicit-attachments
+    /// client: the authority then stops queueing staged uploads for the next
+    /// `prompt.submit`, and only a submit's own `attachments` list attaches
+    /// anything. Without it, an upload staged by a send that then failed
+    /// rides on the user's next message, since `image.detach` cannot reach
+    /// it on the relayed socket (4001). Fire-and-forget like the identity:
+    /// a submit that names its attachments is correct either way, and an
+    /// older authority that lacks the method just keeps the old behaviour.
+    private func claimExplicitAttachments(on client: any GatewayDialing) {
+        Task {
+            _ = try? await client.request(
+                "runtime.describe", params: .object([:]), timeout: Self.capabilitiesTimeout)
         }
     }
 
