@@ -46,7 +46,7 @@ struct PreReadyDialBudgetTests {
         await collector.value
         let terminal = await connection.phase
         guard case .unreachable = terminal else {
-            Issue.record("Expected unreachable, got \(terminal)")
+            Issue.record("Expected unreachable, got \(terminal) after \(server.upgradeAttempts) upgrades; phases \(log.all)")
             await connection.stop()
             return
         }

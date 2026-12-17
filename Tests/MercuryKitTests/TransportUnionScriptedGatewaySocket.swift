@@ -57,6 +57,13 @@ final class TransportUnionScriptedGatewaySocket: GatewaySocket, @unchecked Senda
     /// decide when (and whether) the write is reported as flushed or failed.
     private var acknowledgesWrites = true
 
+    /// When true, `terminate` settles the writes at once but keeps the read
+    /// side's failure until `releaseReadFailure()`. URLSession reports both,
+    /// but on its own queues, so a write's failure can reach the client
+    /// before its receive loop hears that the task ended.
+    private var holdsReadFailure = false
+    private var heldReadFailure: Error?
+
     init(acknowledgesWrites: Bool = true) {
         self.acknowledgesWrites = acknowledgesWrites
     }
@@ -189,7 +196,27 @@ final class TransportUnionScriptedGatewaySocket: GatewaySocket, @unchecked Senda
         lock.unlock()
 
         for write in settling { write.completion(failure) }
-        deliver(.failure(failure))
+        let holds = lock.withLock {
+            if holdsReadFailure { heldReadFailure = failure }
+            return holdsReadFailure
+        }
+        if !holds { deliver(.failure(failure)) }
+    }
+
+    /// Keep the read side's failure back when the task ends (see
+    /// `holdsReadFailure`), until `releaseReadFailure()`.
+    func holdReadFailure() {
+        lock.withLock { holdsReadFailure = true }
+    }
+
+    /// Deliver a read failure `holdReadFailure()` kept back.
+    func releaseReadFailure() {
+        let failure = lock.withLock {
+            holdsReadFailure = false
+            defer { heldReadFailure = nil }
+            return heldReadFailure
+        }
+        if let failure { deliver(.failure(failure)) }
     }
 
     private func deliver(_ item: Result<URLSessionWebSocketTask.Message, Error>) {
