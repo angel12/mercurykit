@@ -117,13 +117,17 @@ struct TransportUnionCapabilityAdvertisementTests {
     }
 
     /// The default auto-answer keeps loopback connection tests fast: an
-    /// advertising connection is ready well inside the 5 s timeout.
+    /// advertising connection is ready from the helper's reply, not from the
+    /// 5 s capabilities timeout. The reply is what sets the methods (a
+    /// timeout leaves them nil), so the check needs no wall-clock deadline,
+    /// which a loaded CI runner can miss while the socket is still dialling.
     @Test func theServerAutoAnswersByDefault() async throws {
         let server = try await TransportUnionLoopbackGatewayServer.start()
         defer { server.stop() }
         let connection = connection(server, serverRequests: .chat)
         await connection.start()
-        #expect(await transportEventually(timeout: 1) { await connection.phase == .ready(isReconnect: false) })
+        #expect(await transportEventually(timeout: 15) { await connection.phase == .ready(isReconnect: false) })
+        #expect(await connection.serverRequestMethods == ["approval", "clarify", "sudo", "secret"])
         await connection.stop()
     }
 
