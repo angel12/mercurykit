@@ -335,7 +335,7 @@ public actor GatewayClient: GatewayDialing {
                 pending[id] = cont
                 task.sendText(text) { [weak self] error in
                     guard let error else { return }
-                    Task { await self?.failRequest(id: id, error: error) }
+                    Task { await self?.writeFailed(error) }
                 }
             }
         } onCancel: {
@@ -361,10 +361,33 @@ public actor GatewayClient: GatewayDialing {
         }
     }
 
-    private func failRequest(id: Int, error: Error) {
-        if let cont = pending.removeValue(forKey: id) {
-            cont.resume(throwing: error)
+    /// How long a failed write waits for the receive loop to close the
+    /// client before closing it itself.
+    static let writeFailureGrace: Duration = .seconds(1)
+
+    /// A failed write ends a `URLSessionWebSocketTask` (`NSURLSession.h:647`):
+    /// the receive fails with it, and the receive loop's close classifies the
+    /// cause from the close code (4401, 4403…) and settles every request,
+    /// this one included. So the write's own failure settles nothing. It
+    /// used to fail just this request, but URLSession reports the write and
+    /// the receive on its own queues and the write can land first: its caller
+    /// then saw an error while `state` still read `.ready`, and the
+    /// supervisor published a dead socket ready and reset its dial budget.
+    /// The receive loop normally closes at once; if it hasn't within
+    /// `writeFailureGrace`, close here so no caller waits out its timeout.
+    private func writeFailed(_ error: Error) {
+        guard task != nil else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.writeFailureGrace)
+            await self?.closeAfterWriteFailure(error)
         }
+    }
+
+    private func closeAfterWriteFailure(_ error: Error) {
+        guard let task else { return }  // the receive loop already closed
+        let outcome = Self.closeOutcome(
+            closeCode: task.closeCode, upgradeStatus: task.upgradeResponse?.statusCode, error: error)
+        close(reason: outcome.reason, cause: outcome.cause)
     }
 
     // MARK: Events

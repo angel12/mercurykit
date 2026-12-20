@@ -56,7 +56,7 @@ final class ScriptedHTTPServer: @unchecked Sendable {
                     if case .failed = state { closeState.markPeerClosed() }
                 }
                 connection.start(queue: .global(qos: .userInitiated))
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { _, _, _, _ in
+                Self.readRequest(connection, buffer: Data()) {
                     closeState.markRequestReceived()
                     connection.send(
                         content: payload,
@@ -77,6 +77,41 @@ final class ScriptedHTTPServer: @unchecked Sendable {
         }
 
         return ScriptedHTTPServer(listener: listener, port: port, closeState: closeState)
+    }
+
+    /// Read the whole request (head plus its `Content-Length` body) before
+    /// answering. URLSession writes a POST's head and body separately, so
+    /// one read usually holds only the head; answering then and cancelling
+    /// leaves the body unread, and closing a TCP socket with unread input
+    /// sends RST instead of FIN. The client can lose response bytes it has
+    /// not read yet to that RST ("The network connection was lost"), which
+    /// a large response exposes.
+    private static func readRequest(
+        _ connection: NWConnection, buffer: Data, then respond: @escaping @Sendable () -> Void
+    ) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) {
+            data, _, isComplete, error in
+            var buffer = buffer
+            if let data { buffer.append(data) }
+            if let headEnd = buffer.firstRange(of: Data("\r\n\r\n".utf8)) {
+                let head = String(decoding: buffer[..<headEnd.lowerBound], as: UTF8.self)
+                let declared =
+                    head.lowercased().components(separatedBy: "\r\n")
+                    .first { $0.hasPrefix("content-length:") }
+                    .flatMap { Int($0.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) }
+                    ?? 0
+                if buffer.count - headEnd.upperBound >= declared {
+                    respond()
+                    return
+                }
+            }
+            // The peer went away mid-request: answer anyway, as before.
+            if isComplete || error != nil {
+                respond()
+                return
+            }
+            readRequest(connection, buffer: buffer, then: respond)
+        }
     }
 
     private static func watchPeerClose(_ connection: NWConnection, state: CloseState) {

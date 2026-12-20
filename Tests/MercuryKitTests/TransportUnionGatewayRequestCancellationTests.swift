@@ -120,6 +120,51 @@ struct TransportUnionGatewayRequestCancellationTests {
         await client.close(reason: "test over")
     }
 
+    @Test func aFailedWriteClosesTheClientBeforeItsCallerResumes() async throws {
+        // The supervisor decides whether a socket survived its handshake by
+        // reading `state` once the capabilities request fails. URLSession
+        // reports the failing write and the ended receive on its own queues,
+        // so the write's failure can land first: the caller must still find
+        // the socket closed, or a dead socket is published ready and resets
+        // the dial budget. Here the receive never reports at all, so the
+        // client's own fallback has to close it.
+        let (client, socket) = try await readyGatewayClient(acknowledgesWrites: false)
+        socket.holdReadFailure()
+        let failing = Task<RPCOutcome, Never> {
+            await rpcOutcome { try await client.request("client.capabilities", timeout: 1800) }
+        }
+        await socket.awaitSend(count: 1)
+        #expect(socket.failWrite(at: 0))
+        #expect(failureText(await settled(failing)) != nil)
+        guard case .closed = await client.state else {
+            Issue.record("a failed write left the client \(await client.state)")
+            socket.releaseReadFailure()
+            return
+        }
+        socket.releaseReadFailure()
+    }
+
+    @Test func aFailedWriteLeavesTheCloseCauseToTheReceiveLoop() async throws {
+        // The write fails first, the close frame lands after it: the cause
+        // still comes from the close code, so a 4401 asks for credentials
+        // instead of redialling as a transport drop.
+        let (client, socket) = try await readyGatewayClient(acknowledgesWrites: false)
+        socket.holdReadFailure()
+        let failing = Task<RPCOutcome, Never> {
+            await rpcOutcome { try await client.request("client.capabilities", timeout: 1800) }
+        }
+        await socket.awaitSend(count: 1)
+        #expect(socket.failWrite(at: 0))
+        socket.failReceive(closeCode: try #require(URLSessionWebSocketTask.CloseCode(rawValue: 4401)))
+        socket.releaseReadFailure()
+        #expect(failureText(await settled(failing)) != nil)
+        guard case .closed = await client.state else {
+            Issue.record("a failed write left the client \(await client.state)")
+            return
+        }
+        #expect(await client.closeCause == .unauthorized)
+    }
+
     @Test func aTerminalWriteFailureSettlesEveryRequestOnceAndClosesTheSocket() async throws {
         // A send error is terminal for a URLSessionWebSocketTask — "If an
         // error occurs, any outstanding work will also fail"
