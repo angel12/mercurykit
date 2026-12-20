@@ -50,9 +50,10 @@ struct TransportUnionCapabilityAdvertisementTests {
 
         #expect(server.answerCapabilities())
 
-        // A short deadline, not the 5 s capabilities timeout: ready must come
-        // from processing this reply, not from the timeout firing under it.
-        #expect(await transportEventually(timeout: 1) { await connection.phase == .ready(isReconnect: false) })
+        // Ready must come from processing this reply, not from the 5 s
+        // capabilities timeout firing under it. The methods below prove that
+        // (a timeout leaves them nil), so this wait needs no tight deadline.
+        #expect(await transportEventually(timeout: 15) { await connection.phase == .ready(isReconnect: false) })
         #expect(server.receivedMethods == ["client.capabilities"])
         #expect(await connection.serverRequestMethods == ["approval", "clarify", "sudo", "secret"])
         await connection.stop()
@@ -67,7 +68,10 @@ struct TransportUnionCapabilityAdvertisementTests {
         #expect(await transportEventually { server.receivedMethods == ["client.capabilities"] })
         #expect(server.answerCapabilities(asError: true))
 
-        #expect(await transportEventually(timeout: 1) { await connection.phase == .ready(isReconnect: false) })
+        // Under the 5 s capabilities timeout, so ready comes from the error
+        // reply (the methods are nil either way); with headroom for a loaded
+        // CI runner.
+        #expect(await transportEventually(timeout: 4) { await connection.phase == .ready(isReconnect: false) })
         #expect(await connection.serverRequestMethods == nil)
         await connection.stop()
     }
@@ -108,7 +112,9 @@ struct TransportUnionCapabilityAdvertisementTests {
         defer { server.stop() }
         let connection = connection(server, serverRequests: .disabled)
         await connection.start()
-        #expect(await transportEventually(timeout: 1) { await connection.phase == .ready(isReconnect: false) })
+        // This deadline covers the whole dial, and no capabilities timeout
+        // exists to tell apart, so it only needs to outlast a loaded runner.
+        #expect(await transportEventually(timeout: 15) { await connection.phase == .ready(isReconnect: false) })
         // The helper never answers the ping; only its arrival matters here.
         let probe = Task { await connection.verifyConnection() }
         #expect(await transportEventually { server.receivedMethods == ["gateway.ping"] })
