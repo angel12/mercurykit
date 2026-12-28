@@ -60,14 +60,21 @@ enum AuthorityWire {
     }
 
     static func approvalParams(
-        sessionID: String, generation: Int, promptID: String, choice: String
+        sessionID: String, generation: Int, promptID: String, choice: String,
+        include: [Int]? = nil
     ) -> JSONValue {
-        [
+        var params: [String: JSONValue] = [
             "session_id": .string(sessionID),
             "execution_generation": .number(Double(generation)),
             "prompt_id": .string(promptID),
             "choice": .string(choice),
         ]
+        if let include, choice != "deny" { params["include"] = includeValue(include) }
+        return .object(params)
+    }
+
+    static func includeValue(_ include: [Int]) -> JSONValue {
+        .array(include.map { .number(Double($0)) })
     }
 
     static func clarifyParams(

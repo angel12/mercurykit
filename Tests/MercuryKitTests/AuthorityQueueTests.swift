@@ -94,6 +94,12 @@ struct AuthorityQueueTests {
         #expect(await transportEventually { await connection.supportsQueueHold(sessionID: "local-abc") })
         try await connection.interruptSession(sessionID: handle.runtimeID, holdQueue: true)
         #expect(frames(server, "session.interrupt").last?["hold_queue"] == true)
+        // A Stop with nothing to hold still says it is a person's, so the
+        // owner pauses the goal; an interrupt that isn't a Stop says nothing.
+        try await connection.interruptSession(sessionID: handle.runtimeID, holdQueue: false)
+        #expect(frames(server, "session.interrupt").last?["hold_queue"] == false)
+        try await connection.interruptSession(sessionID: handle.runtimeID)
+        #expect(frames(server, "session.interrupt").last?["hold_queue"] == nil)
         try await connection.resumeQueue(sessionID: handle.runtimeID)
         #expect(frames(server, "prompt.resume_queue").last == ["session_id": "local-abc"])
     }

@@ -132,8 +132,9 @@ public actor HermesAuthenticator {
             ]))
 
         let json: JSONValue
+        let response: HTTPURLResponse
         do {
-            json = try await Self.perform(request, on: urlSession)
+            (json, response) = try await HermesHTTP.performJSONWithResponse(request, on: urlSession)
         } catch HermesError.unauthorized {
             // Every provider rejected the refresh token: expired or revoked.
             throw HermesError.sessionExpired
@@ -148,6 +149,7 @@ public actor HermesAuthenticator {
         rotated.accessToken = accessToken
         rotated.refreshToken = refreshToken
         rotated.expiresAt = json["expires_at"]?.intValue ?? 0
+        rotated.loginID = Self.loginID(in: response, body: json) ?? session.loginID
         setCredentials(.password(rotated))
     }
 
@@ -366,9 +368,42 @@ extension HermesAuthenticator {
                 "code_verifier": .string(verifier),
             ]))
 
-        let json = try await perform(
+        let (json, response) = try await HermesHTTP.performJSONWithResponse(
             request, on: URLSession(configuration: cookieFreeConfig()))
-        return try passwordSession(fromNativeTokenResponse: json, provider: provider)
+        var session = try passwordSession(fromNativeTokenResponse: json, provider: provider)
+        session.loginID = loginID(in: response, body: json)
+        return session
+    }
+
+    /// The sign-in these tokens belong to: a header since v1.1.1, a body
+    /// field in v1.1.0.
+    static func loginID(in response: HTTPURLResponse, body: JSONValue) -> String? {
+        let id =
+            response.value(forHTTPHeaderField: "X-Hermes-Login-Id")
+            ?? body["login_id"]?.stringValue
+        return id.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// `POST /auth/native/logout` (hermes v1.1.0+) — end this sign-in on the
+    /// gateway: its tokens stop working and its sockets close. Returns whether
+    /// the gateway revoked it. False, without a request, when the session has
+    /// no `loginID`: the gateway can't match one without it.
+    @discardableResult
+    public static func logOut(
+        endpoint: ServerEndpoint, session: PasswordSession
+    ) async throws -> Bool {
+        guard let loginID = session.loginID else { return false }
+        var request = URLRequest(url: endpoint.restURL("/auth/native/logout"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(
+            JSONValue.object([
+                "login_id": .string(loginID),
+                "token": .string(session.refreshToken),
+                "access_token": .string(session.accessToken),
+            ]))
+        let json = try await perform(request, on: URLSession(configuration: cookieFreeConfig()))
+        return json["revoked"]?.boolValue ?? false
     }
 
     /// Decode native tokens, retaining the requested provider when older

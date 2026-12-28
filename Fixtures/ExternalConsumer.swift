@@ -342,3 +342,18 @@ func adoptMediaAttachments(connection: HermesConnection, rest: HermesRESTClient)
     _ = try await connection.submit(sessionID: "s1", text: "t", submissionID: "x", attachments: [upload])
     try await rest.downloadMediaFile(path: "/p", profile: nil, to: URL(fileURLWithPath: "/tmp/a.m4a"))
 }
+
+/// 0.17.0: schedule approvals, a person's Stop, native logout.
+func adoptHermesV11(connection: HermesConnection, endpoint: ServerEndpoint, approval: ApprovalRequest) async throws {
+    switch approval.kind {
+    case .schedule, .scheduleEdit: break
+    case .command, .access, .network: break
+    }
+    let include = approval.jobs.map(\.index)
+    _ = approval.jobs.map { ($0.id, $0.name, $0.summary) }
+    _ = ServerRequestResult.approval(choice: "once", include: include)
+    try await connection.respondApproval(sessionID: "s1", choice: "once", requestID: "r", include: include)
+    try await connection.interruptSession(sessionID: "s1", holdQueue: false)
+    let session = PasswordSession(provider: "nous", username: "u", accessToken: "a", refreshToken: "r", loginID: "native:1")
+    _ = try await HermesAuthenticator.logOut(endpoint: endpoint, session: session)
+}
