@@ -381,6 +381,19 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     /// allow answer must name the ones to keep (`include`): a session
     /// authority refuses an allow without it.
     public var jobs: [ApprovalJob] = []
+    /// Which policy asked, and what saved approvals already cover (hermes
+    /// v1.1.0+). Saved rules are quoted in backticks.
+    public var why: String?
+    /// Command cards: the terminal backend it runs under (`local`, `docker`,
+    /// `ssh`, a plugin's name…); `device` is the user's own computer.
+    public var runsOn: String?
+    /// What is known about `runsOn`; nil when not reported or not readable.
+    public var boundary: ApprovalBoundary?
+    /// Command cards for a connector call: whom it reaches, and as whom.
+    public var effect: ApprovalEffect?
+    /// Command cards for a file write: the change. `command` holds the same
+    /// change as shortened text.
+    public var fileDiff: ApprovalFileDiff?
 
     /// The `srq-<hex>` id of the server→client request this came from
     /// (contract ≥ 7): answer it with `answerServerRequest(id:result:)` and
@@ -424,6 +437,7 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
         self.command = event.payload["command"]?.stringValue
         self.description = event.payload["description"]?.stringValue
         self.risk = event.payload["risk"]?.stringValue
+        self.why = event.payload["why"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
 
         // A session authority uses `kind` for the prompt type and puts the
         // card's own kind in `approval_kind`. Only the schedule kinds are read
@@ -442,6 +456,12 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
             // "approval" is the session-authority prompt discriminator, not
             // an ApprovalKind; `init(serverRequest:)` rejects it.
             self.kind = .command
+            // Extra context only: an unreadable part is left out, and the
+            // command and description still show.
+            self.runsOn = ApprovalText.name(event.payload["runs_on"])
+            self.boundary = runsOn == nil ? nil : ApprovalBoundary(json: event.payload["boundary"])
+            self.effect = ApprovalEffect(json: event.payload["effect"])
+            self.fileDiff = ApprovalFileDiff(json: event.payload["file_diff"])
         case "access":
             guard let path = event.payload["path"]?.stringValue?
                 .trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty
