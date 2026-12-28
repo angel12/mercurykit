@@ -35,19 +35,25 @@ public struct PasswordSession: Sendable, Equatable, Codable {
     public var refreshToken: String
     /// Unix seconds when the access token lapses (0 = unknown).
     public var expiresAt: Int
+    /// The gateway's id for this native sign-in (hermes v1.1.0+), which
+    /// `HermesAuthenticator.logOut` needs to end it. Nil for an older
+    /// gateway, or a sign-in that hasn't refreshed since the gateway updated.
+    public var loginID: String?
 
     public init(
         provider: String,
         username: String,
         accessToken: String,
         refreshToken: String,
-        expiresAt: Int = 0
+        expiresAt: Int = 0,
+        loginID: String? = nil
     ) {
         self.provider = provider
         self.username = username
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.expiresAt = expiresAt
+        self.loginID = loginID
     }
 }
 

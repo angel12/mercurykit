@@ -1,6 +1,21 @@
 # Standalone MercuryKit verification
 
-Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.16.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.17.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+
+## 0.17.0 — schedule approvals, a person's Stop, native logout
+
+The release follows Hermes v1.1.0 (desktop contract still 8), read at `c24c0f5d0c`.
+
+- **Schedule approvals.** v1.1.0 asks before the agent creates or changes a scheduled job. The kit refused the unknown `schedule` and `schedule_edit` kinds with `-32602`, which settled the request for every client. They now decode as `ApprovalKind.schedule` and `.scheduleEdit`; a session authority names them in `approval_kind`. A batched card lists `jobs`, and an allow must carry `include`, which the authority requires. A batch with an unreadable job is still refused.
+- **Stop.** `interruptSession(holdQueue:)` is now `Bool?`. The owner pauses the running goal only when `hold_queue` is present, so `false` is sent too; nil omits it.
+- **Native logout.** `PasswordSession.loginID` is read from `X-Hermes-Login-Id` (v1.1.1+) or the body's `login_id` (v1.1.0) at sign-in and refresh. `HermesAuthenticator.logOut` sends `POST /auth/native/logout`.
+
+Source-breaking: `ApprovalKind` has two new cases, so an exhaustive `switch` needs them. Not run live against a v1.1 backend.
+
+### Verified
+
+- `swift test`: **MercuryKit 815 tests / 103 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
+- `scripts/check-api-constraints.py`: pass.
 
 ## 0.16.0 — audio and video clips, explicit attachments
 

@@ -16,6 +16,13 @@ enum HermesHTTP {
     static func performJSON(
         _ request: URLRequest, on session: URLSession
     ) async throws -> JSONValue {
+        try await performJSONWithResponse(request, on: session).0
+    }
+
+    /// `performJSON`, for callers that also read a response header.
+    static func performJSONWithResponse(
+        _ request: URLRequest, on session: URLSession
+    ) async throws -> (JSONValue, HTTPURLResponse) {
         let (data, response) = try await HTTPErrorDetail.load(request, on: session)
         guard let http = response as? HTTPURLResponse else {
             throw HermesError.malformedResponse("not an HTTP response")
@@ -36,7 +43,7 @@ enum HermesHTTP {
         guard let json = try? JSONDecoder().decode(JSONValue.self, from: data) else {
             throw HermesError.malformedResponse("invalid JSON body")
         }
-        return json
+        return (json, http)
     }
 
     /// Status, headers and body for ANY status, for callers that map error bodies themselves

@@ -309,6 +309,34 @@ public enum ApprovalKind: Sendable, Equatable {
     case command
     case access(path: String, readWrite: Bool)
     case network(host: String, label: String?)
+    /// The agent creates scheduled jobs (hermes v1.1.0): `description` is the
+    /// job as the user will see it, or `ApprovalRequest.jobs` lists several.
+    /// `command` is a synthetic string that means nothing to the user.
+    case schedule
+    /// The agent changes an existing job; `description` lists each change.
+    case scheduleEdit
+}
+
+/// One job of a batched `schedule` approval. `index` (1-based) is what the
+/// answer's `include` names.
+public struct ApprovalJob: Sendable, Equatable, Identifiable {
+    public var index: Int
+    public var name: String
+    public var summary: String
+    public var id: Int { index }
+
+    public init(index: Int, name: String, summary: String) {
+        self.index = index
+        self.name = name
+        self.summary = summary
+    }
+
+    init?(json: JSONValue) {
+        guard let index = json["index"]?.intValue, index >= 1 else { return nil }
+        self.init(
+            index: index, name: json["name"]?.stringValue ?? "",
+            summary: json["summary"]?.stringValue ?? "")
+    }
 }
 
 extension GatewayEvent {
@@ -349,6 +377,10 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public var kind: ApprovalKind = .command
     /// Optional server-supplied risk blurb.
     public var risk: String?
+    /// The jobs of a batched `schedule` card, else empty. When it isn't, an
+    /// allow answer must name the ones to keep (`include`): a session
+    /// authority refuses an allow without it.
+    public var jobs: [ApprovalJob] = []
 
     /// The `srq-<hex>` id of the server→client request this came from
     /// (contract ≥ 7): answer it with `answerServerRequest(id:result:)` and
@@ -393,8 +425,19 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
         self.description = event.payload["description"]?.stringValue
         self.risk = event.payload["risk"]?.stringValue
 
+        // A session authority uses `kind` for the prompt type and puts the
+        // card's own kind in `approval_kind`. Only the schedule kinds are read
+        // from it: its access and network prompts carry no `path` or `host`,
+        // so they stay command cards.
+        var kind = event.payload["kind"]?.stringValue
+        if kind == "approval",
+            let own = event.payload["approval_kind"]?.stringValue,
+            own == "schedule" || own == "schedule_edit"
+        {
+            kind = own
+        }
         // Fail closed: an incomplete or unknown kind is not shown.
-        switch event.payload["kind"]?.stringValue {
+        switch kind {
         case nil, "command", "approval":
             // "approval" is the session-authority prompt discriminator, not
             // an ApprovalKind; `init(serverRequest:)` rejects it.
@@ -410,6 +453,19 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
                 .trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty
             else { return nil }
             self.kind = .network(host: host, label: event.payload["label"]?.stringValue)
+        case "schedule":
+            self.kind = .schedule
+            // Every job must be readable: a dropped row would be saved, or
+            // left out, without the user seeing it.
+            if let listed = event.payload["jobs"], listed != .null {
+                guard let rows = listed.arrayValue else { return nil }
+                let jobs = rows.compactMap(ApprovalJob.init(json:))
+                guard jobs.count == rows.count, Set(jobs.map(\.index)).count == jobs.count
+                else { return nil }
+                self.jobs = jobs
+            }
+        case "schedule_edit":
+            self.kind = .scheduleEdit
         default:
             return nil
         }

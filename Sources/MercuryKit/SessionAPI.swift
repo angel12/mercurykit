@@ -437,11 +437,14 @@ extension HermesConnection {
     /// A session authority fences it by `execution_generation`: the newest
     /// one this connection has seen for the session goes with it.
     ///
-    /// `holdQueue` also holds the session's queue so Stop doesn't start the
-    /// next queued prompt (`resumeQueue` releases it). It is sent only when
-    /// the owner has reported `queue_held` for the session
+    /// Pass `holdQueue` when a person pressed Stop, `true` or `false`: either
+    /// one marks the interrupt as theirs, and the owner then pauses the
+    /// session's running goal too. `true` also holds the session's queue so
+    /// Stop doesn't start the next queued prompt (`resumeQueue` releases it).
+    /// Leave it nil for an interrupt that isn't a Stop (barge-in). It is sent
+    /// only when the owner has reported `queue_held` for the session
     /// (`supportsQueueHold`); otherwise it is dropped.
-    public func interruptSession(sessionID: String, holdQueue: Bool = false) async throws {
+    public func interruptSession(sessionID: String, holdQueue: Bool? = nil) async throws {
         if speaksSessionAuthority {
             guard let generation = executionGenerations[sessionID] else {
                 throw HermesError.malformedResponse(
@@ -449,7 +452,9 @@ extension HermesConnection {
             }
             var params = AuthorityWire.interruptParams(sessionID: sessionID, generation: generation)
                 .objectValue ?? [:]
-            if holdQueue && supportsQueueHold(sessionID: sessionID) { params["hold_queue"] = true }
+            if let holdQueue, supportsQueueHold(sessionID: sessionID) {
+                params["hold_queue"] = .bool(holdQueue)
+            }
             let handle = try await request("session.interrupt", params: .object(params))
             if let next = handle["execution_generation"]?.intValue {
                 noteExecutionGeneration(next, for: sessionID)
@@ -601,13 +606,16 @@ extension HermesConnection {
     /// `{session_id, execution_generation, prompt_id, choice}`, with
     /// `requestID` as the prompt id and the prompt's own generation
     /// (`ApprovalRequest.executionGeneration`; the session's newest when nil).
+    ///
+    /// `include` names the jobs an allow keeps (`ApprovalJob.index`). Pass it
+    /// only when the request lists `jobs`; the authority then requires it.
     public func respondApproval(
         sessionID: String, choice: String, requestID: String? = nil,
-        executionGeneration: Int? = nil
+        executionGeneration: Int? = nil, include: [Int]? = nil
     ) async throws {
         if speaksSessionAuthority {
             // The authority answers exactly {session_id, execution_generation,
-            // prompt_id, choice}; prompt_id is the approval's request id.
+            // prompt_id, choice, include?}; prompt_id is the approval's request id.
             guard let promptID = requestID, !promptID.isEmpty,
                 let generation = executionGeneration ?? executionGenerations[sessionID]
             else {
@@ -618,13 +626,14 @@ extension HermesConnection {
                 "approval.respond",
                 params: AuthorityWire.approvalParams(
                     sessionID: sessionID, generation: generation,
-                    promptID: promptID, choice: choice))
+                    promptID: promptID, choice: choice, include: include))
             return
         }
         var params: [String: JSONValue] = [
             "session_id": .string(sessionID), "choice": .string(choice),
         ]
         if let requestID, !requestID.isEmpty { params["request_id"] = .string(requestID) }
+        if let include, choice != "deny" { params["include"] = AuthorityWire.includeValue(include) }
         _ = try await request("approval.respond", params: .object(params))
     }
 

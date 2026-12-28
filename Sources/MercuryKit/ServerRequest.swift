@@ -222,11 +222,17 @@ public struct ServerRequestPolicy: Sendable, Equatable {
 public enum ServerRequestResult {
     /// `approval` → `{choice}` (once | session | always | deny), plus
     /// `all: true` to resolve every queued approval with the same choice, and
-    /// an optional deny `reason` (sent only when non-empty).
-    public static func approval(choice: String, all: Bool = false, reason: String? = nil) -> JSONValue {
+    /// an optional deny `reason` (sent only when non-empty). `include` names
+    /// the jobs an allow keeps (`ApprovalJob.index`): pass it only for a
+    /// request that lists `jobs`, as older backends refuse the key. It is
+    /// never sent with a deny.
+    public static func approval(
+        choice: String, all: Bool = false, reason: String? = nil, include: [Int]? = nil
+    ) -> JSONValue {
         var result: [String: JSONValue] = ["choice": .string(choice)]
         if all { result["all"] = .bool(true) }
         if let reason, !reason.isEmpty { result["reason"] = .string(reason) }
+        if let include, choice != "deny" { result["include"] = AuthorityWire.includeValue(include) }
         return .object(result)
     }
 
