@@ -89,6 +89,58 @@ struct ApprovalKindTests {
         }
     }
 
+    // MARK: Context (hermes v1.1.0, diffs v1.1.2)
+
+    private static let docker = #""runs_on":"docker","boundary":{"host":"tool_host","availability":"configured","mounts":{"scope":"listed","source":"configured","paths":["/workspace"],"host_access":true},"network":{"policy":"off","source":"configured"}}"#
+
+    @Test func commandContextDecodesOnBothWires() throws {
+        let fields = #""command":"rm -rf build","why":"Asked because `x`.",\#(Self.docker)"#
+        let legacy = try #require(ApprovalRequest(serverRequest: request(#"{"session_id":"s","request_id":"r",\#(fields)}"#)))
+        let payload = try JSONDecoder().decode(JSONValue.self, from: Data(
+            #"{"kind":"approval","prompt_id":"p","execution_generation":2,\#(fields)}"#.utf8))
+        let authority = try #require(ApprovalRequest(payload: payload, sessionID: "s"))
+        for card in [legacy, authority] {
+            #expect(card.why == "Asked because `x`.")
+            #expect(card.runsOn == "docker")
+            #expect(card.boundary == ApprovalBoundary(
+                host: .toolHost, availability: .configured, mountScope: .listed, mountSource: .configured,
+                mountPaths: ["/workspace"], hostAccess: true, networkPolicy: .off, networkSource: .configured))
+        }
+    }
+
+    @Test func aHalfReadBoundaryIsLeftOutButTheCardStays() throws {
+        let odd = Self.docker.replacingOccurrences(of: #""policy":"off""#, with: #""policy":"mostly""#)
+        let card = try #require(ApprovalRequest(serverRequest: request(#"{"session_id":"s","request_id":"r","command":"x",\#(odd)}"#)))
+        #expect(card.runsOn == "docker")
+        #expect(card.boundary == nil)
+        // An unreadable path list is unknown, not "nothing mounted".
+        let paths = Self.docker.replacingOccurrences(of: #"["/workspace"]"#, with: #"["/workspace",7]"#)
+        #expect(ApprovalRequest(serverRequest: request(#"{"session_id":"s","request_id":"r",\#(paths)}"#))?.boundary?.mountPaths == nil)
+    }
+
+    @Test func connectorEffectsDecode() {
+        func effect(_ json: String) -> ApprovalEffect? {
+            ApprovalRequest(serverRequest: request(#"{"session_id":"s","request_id":"r","effect":\#(json)}"#))?.effect
+        }
+        #expect(effect(#"{"action":"send","recipients":["a@example.com"],"account":"me@example.com","reversible":false,"unreadable":["attachments"]}"#)
+            == ApprovalEffect(action: .send, recipients: ["a@example.com"], account: "me@example.com", reversible: false, unreadable: ["attachments"]))
+        #expect(effect(#"{"action":"delete","recipients":[],"account":null,"reversible":null,"unreadable":[]}"#) == ApprovalEffect(action: .delete))
+        #expect(effect(#"{"action":"explode","recipients":[]}"#) == nil)
+        #expect(effect(#"{"action":"send","recipients":["a@example.com",7]}"#) == nil)
+        // A reversed-text mark can't disguise an address.
+        #expect(effect(#"{"action":"send","recipients":["a\u202eb"]}"#)?.recipients == [#"a\u{202e}b"#])
+    }
+
+    @Test func fileDiffsDecode() {
+        func diff(_ json: String) -> ApprovalFileDiff? {
+            ApprovalRequest(serverRequest: request(#"{"session_id":"s","request_id":"r","file_diff":\#(json)}"#))?.fileDiff
+        }
+        #expect(diff(#"{"path":"/p/AGENTS.md","diff":"@@ -1 +1 @@\n-a\n+b","partial":true}"#)
+            == ApprovalFileDiff(path: "/p/AGENTS.md", diff: "@@ -1 +1 @@\n-a\n+b", isPartial: true))
+        #expect(diff(#"{"path":"","diff":"+a"}"#) == nil)
+        #expect(diff(#"{"path":"/p","diff":""}"#) == nil)
+    }
+
     @Test func pausedCompletion() {
         #expect(GatewayEvent(type: "message.complete", sessionID: "s", payload: ["paused": true]).isPausedCompletion)
         #expect(!GatewayEvent(type: "message.complete", sessionID: "s", payload: ["status": "interrupted"]).isPausedCompletion)

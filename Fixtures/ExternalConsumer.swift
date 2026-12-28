@@ -357,3 +357,21 @@ func adoptHermesV11(connection: HermesConnection, endpoint: ServerEndpoint, appr
     let session = PasswordSession(provider: "nous", username: "u", accessToken: "a", refreshToken: "r", loginID: "native:1")
     _ = try await HermesAuthenticator.logOut(endpoint: endpoint, session: session)
 }
+
+/// 0.18.0: what an approval says about itself.
+func adoptApprovalContext(approval: ApprovalRequest) {
+    _ = (approval.why, approval.runsOn)
+    if let boundary = approval.boundary {
+        _ = (boundary.host == .device, boundary.availability == .unavailable, boundary.hostAccess)
+        _ = (boundary.mountScope == .listed, boundary.mountSource == .configured, boundary.mountPaths)
+        _ = (boundary.networkPolicy == .off, boundary.networkSource == .verified)
+    }
+    if let effect = approval.effect {
+        _ = (effect.action == .send, effect.recipients, effect.account, effect.reversible, effect.unreadable)
+    }
+    _ = approval.fileDiff.map { ($0.path, $0.diff, $0.isPartial) }
+    _ = ApprovalBoundary(
+        host: .toolHost, availability: .verified, mountScope: .host, mountSource: .configured,
+        networkPolicy: .unrestricted, networkSource: .configured)
+    _ = (ApprovalEffect(action: .draft), ApprovalFileDiff(path: "/p", diff: "+a"))
+}
