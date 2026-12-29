@@ -16,12 +16,13 @@ public enum PushRoute: Sendable, Equatable {
 /// versions still decode their v1 fields, so a relay upgrade never breaks an older app.
 public struct PushPayload: Sendable, Equatable {
     public enum Kind: Sendable, Equatable {
-        case approval, responseReady, turnFailed, taskDone, cron, test
+        case approval, inputNeeded, responseReady, turnFailed, taskDone, cron, test
         case unknown(String)
 
         init(wire: String) {
             switch wire {
             case "approval": self = .approval
+            case "input_needed": self = .inputNeeded
             case "response_ready": self = .responseReady
             case "turn_failed": self = .turnFailed
             case "task_done": self = .taskDone

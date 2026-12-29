@@ -180,7 +180,7 @@ func adoptMercuryPush(endpoint: ServerEndpoint, rest: HermesRESTClient, deviceTo
     _ = try await rest.sendTestPush(profile: nil, deviceID: "dev_1")
     _ = try await rest.updatePushPreferences(profile: nil, deviceID: "dev_1", PushPreferences())
     let scoped: PushDevice = try await rest.updatePushSessionScope(profile: nil, deviceID: "dev_1", .owned)
-    _ = scoped.sessionScope == PushSessionScope.all
+    _ = scoped.sessionScope == PushSessionScope.all || scoped.sessionScope == .ownedOrAway
     try await rest.claimPushSession(profile: nil, deviceID: "dev_1", sessionID: "s1")
     _ = try await rest.pairPushDevice(
         profile: nil, installationID: "i", pairingCode: "c", deviceName: "n", preferences: nil, sessionScope: .all)
