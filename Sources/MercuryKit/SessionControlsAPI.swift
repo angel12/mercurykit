@@ -355,6 +355,20 @@ extension HermesConnection {
             usedAttachments: result["attachments_used"]?.boolValue == true)
     }
 
+    /// Whether this backend gives files to `/btw`, `/review` and `/refine`: a
+    /// session authority on hermes v1.0.7 or later (`runtime.describe`). Ask
+    /// before `askSideQuestion` with files: an older one refuses pictures, but
+    /// takes a ref to any other file as plain text the model can't open.
+    public func commandsTakeFiles() async throws -> Bool {
+        guard isSessionAuthority else { return false }
+        do {
+            let result = try await request("runtime.describe", params: [:])
+            return result["capabilities"]?.arrayValue?.contains("slash-exec-attachments-v1") == true
+        } catch HermesError.rpcError {
+            return false
+        }
+    }
+
     /// The names (lowercased, no slash) of the commands the user defined on
     /// the server (`quick_commands`), from `commands.catalog`. One may be
     /// another name for a command that takes files.
@@ -368,9 +382,10 @@ extension HermesConnection {
     /// `prompt.btw` — a side question answered from a snapshot of the
     /// conversation while the current turn keeps going. The answer arrives
     /// as a `btw.complete` event carrying the returned task id. `attachments`
-    /// names uploads staged on this session. For a session authority only: one
-    /// too old for them refuses the question, but the legacy socket can ask it
-    /// without the files and leave them staged for the next prompt.
+    /// names uploads staged on this session. Only where
+    /// `commandsTakeFiles()`: an older authority can ask the question without
+    /// the files, and the legacy socket also leaves them staged for the next
+    /// prompt.
     @discardableResult
     public func askSideQuestion(
         sessionID: String, text: String, attachments: [StagedUpload] = []

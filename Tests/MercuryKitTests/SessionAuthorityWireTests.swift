@@ -207,6 +207,19 @@ struct SessionAuthorityWireTests {
         await connection.stop()
     }
 
+    @Test(arguments: [
+        (#"{"capabilities":["session-client-v1","slash-exec-attachments-v1"]}"#, true),
+        (#"{"capabilities":["session-client-v1"]}"#, false),
+    ])
+    func commandsTakeFilesWhereTheAuthoritySaysSo(described: String, takes: Bool) async throws {
+        let (server, connection) = try await connect(authority: true) {
+            $0 == "runtime.describe" ? described : Self.authorityAnswers($0)
+        }
+        defer { server.stop() }
+        #expect(try await connection.commandsTakeFiles() == takes)
+        await connection.stop()
+    }
+
     @Test func legacySocketNeverSendsRuntimeDescribe() async throws {
         let (server, connection) = try await connect(authority: false) { _ in #"{"status":"streaming"}"# }
         defer { server.stop() }
@@ -214,6 +227,7 @@ struct SessionAuthorityWireTests {
         try await connection.submit(
             sessionID: "rt-1", text: "with",
             attachments: [StagedUpload(path: "/h/cache/images/a.png", mime: "image/png")])
+        #expect(try await !connection.commandsTakeFiles())
         #expect(params(server, "runtime.describe").isEmpty)
         // The legacy wire drains its own staged queue: no list goes out.
         #expect(params(server, "prompt.submit").allSatisfy { $0["attachments"] == nil })

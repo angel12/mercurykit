@@ -5,11 +5,12 @@ Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.
 ## 0.21.1 — the command list of a chat's own profile
 
 - `commands.catalog` carries the session's profile on a session authority. Without it, `userSlashCommands` for a chat in another profile asked the launch profile, which answers `not_found`.
+- `commandsTakeFiles()` says whether the backend gives files to commands (`slash-exec-attachments-v1`, hermes v1.0.7). An older authority accepts `prompt.btw` with an `@file:` ref and passes it to a model with no tools.
 - `prompt.btw` on the legacy wire accepts attachments but isn't fit for them (v1.1.2): `image.attach_bytes` names no type there, so the picture goes unnamed and stays staged for the next prompt, and `@file:` refs reach a model with no tools. Don't send files with it there.
 
 ### Verified
 
-- `swift test`: **MercuryKit 830 tests / 104 suites**, all passing; the profile routing test now covers `commands.catalog`.
+- `swift test`: **MercuryKit 831 tests / 104 suites**, all passing; the profile routing test now covers `commands.catalog`.
 - Live against a throwaway Hermes v1.1.2: a chat in a second profile lists that profile's commands, and its alias of `/review` took a picture.
 
 ## 0.21.0 — files with commands
