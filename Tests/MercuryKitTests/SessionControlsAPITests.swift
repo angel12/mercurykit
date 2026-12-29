@@ -256,6 +256,55 @@ struct SessionControlsAPITests {
         #expect(taskID == "btw-1")
     }
 
+    // MARK: Files with commands
+
+    private static let photo = StagedUpload(path: "/s/a.png", mime: "image/png")
+
+    @Test func sideQuestionNamesItsFiles() async throws {
+        _ = try await withGateway(["prompt.btw": #"{"task_id":"btw-1"}"#]) { connection, frames in
+            _ = try await connection.askSideQuestion(sessionID: "s1", text: "why?", attachments: [Self.photo])
+            #expect(frames.last?["params"]?["attachments"] == [["path": "/s/a.png", "mime": "image/png"]])
+        }
+    }
+
+    @Test func aCommandSaysWhetherItUsedItsFiles() async throws {
+        let result = try await withGateway(["slash.exec": #"{"type":"exec","output":"on it","attachments_used":true}"#]) {
+            connection, frames in
+            let result = try await connection.runSlash(
+                sessionID: "s1", command: SlashCommand("/review the layout")!, attachments: [Self.photo])
+            #expect(
+                frames.last?["params"] == [
+                    "session_id": "s1", "command": "review the layout",
+                    "attachments": [["path": "/s/a.png", "mime": "image/png"]],
+                ])
+            return result
+        }
+        #expect(result == AttachedSlashResult(output: "on it", usedAttachments: true))
+    }
+
+    /// Nothing ran, so the caller may run it without them. No fallback here:
+    /// `command.dispatch` would run it and drop the files.
+    @Test func aCommandThatTakesNoFilesIsRefused() async throws {
+        await withGatewayExpectingError([
+            "slash.exec":
+                #"!{"code":4001,"message":"invalid_params","data":{"reason":"invalid_params","detail":"/loop does not take attachments"}}"#,
+            "command.dispatch": #"{"output":"ran"}"#,
+        ]) { connection in
+            _ = try await connection.runSlash(
+                sessionID: "s1", command: SlashCommand("/watch 1h x")!, attachments: [Self.photo])
+        } check: { error in
+            #expect(error.commandRefusingAttachments == "loop")
+        }
+    }
+
+    @Test func userCommandsComeFromTheirCategory() async throws {
+        let names = try await withGateway([
+            "commands.catalog":
+                #"{"categories":[{"name":"Session","pairs":[["/new","Start"]]},{"name":"User commands","pairs":[["/RV","alias → /review"],["/up","exec: uptime"]]}]}"#
+        ]) { connection, _ in try await connection.userSlashCommands(sessionID: "s1") }
+        #expect(names == ["rv", "up"])
+    }
+
     // MARK: Helpers
 
     private func withGatewayExpectingError(

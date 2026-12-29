@@ -166,6 +166,16 @@ public enum HermesError: Error, LocalizedError, Sendable {
         return data?["reason"]?.stringValue
     }
 
+    /// The command a session authority refused files for, before running
+    /// anything: it takes none. The server's own name for it (no slash), so
+    /// for an alias, what the alias stands for.
+    public var commandRefusingAttachments: String? {
+        guard rpcReason == "invalid_params", case .rpcError(_, _, let data) = self,
+            let match = data?["detail"]?.stringValue?.wholeMatch(of: /\/(\S+) does not take attachments/)
+        else { return nil }
+        return String(match.1)
+    }
+
     /// 4000: the request carried a param key this backend does not declare.
     public var isUnknownParameter: Bool { rpcCode == RPCCode.unknownParameter }
 

@@ -1,6 +1,21 @@
 # Standalone MercuryKit verification
 
-Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.20.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.21.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+
+## 0.21.0 — files with commands
+
+Follows Hermes v1.1.2 (`gateway/session_commands.py`, `tui_gateway/side_attachments.py`). Additive.
+
+- `askSideQuestion(…, attachments:)` names staged uploads on `prompt.btw`, on both wires.
+- `runSlash(…, attachments:)` names them on `slash.exec`, session authority only. The authority gives them to `/review` and `/refine`, under any alias, and `AttachedSlashResult.usedAttachments` says whether they were used. There is no `command.dispatch` fallback, which would drop the files.
+- `HermesError.commandRefusingAttachments` is the command an authority refused files for. It refuses before running anything and names what an alias stands for.
+- `userSlashCommands` lists the user's own commands from `commands.catalog`, the only ones worth asking about.
+
+### Verified
+
+- `swift test`: **MercuryKit 830 tests / 104 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
+- `scripts/check-api-constraints.py`: pass.
+- Live against a throwaway Hermes v1.1.2 with a fake model, session authority only: `/btw`, `/review` and an alias of `/review` took a picture; an alias of `/loop`, an exec quick command and `/status` were refused and not run. The legacy wire's `prompt.btw` was not checked live.
 
 ## 0.20.0 — quote replies
 
