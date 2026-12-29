@@ -56,6 +56,15 @@ struct ApprovalKindTests {
         #expect(edit?.kind == .scheduleEdit)
     }
 
+    @Test func aPaidJobDecodes() {
+        let paid = request(#"{"session_id":"s","request_id":"r","kind":"spend","command":"veo3.1","description":"$2.58 for Veo 3.1, 8s, 1080p.","choices":["once","deny"]}"#)
+        #expect(paid.isDisplayable)
+        let card = ApprovalRequest(serverRequest: paid)
+        #expect(card?.kind == .spend)
+        #expect(card?.description == "$2.58 for Veo 3.1, 8s, 1080p.")
+        #expect(card?.choices == ["once", "deny"])
+    }
+
     @Test func aBatchWithAnUnreadableJobIsRefused() {
         for jobs in [#"{"index":1}"#, #"[{"index":1},{"name":"no index"}]"#, #"[{"index":0}]"#, #"[{"index":1},{"index":1}]"#] {
             #expect(!request(#"{"session_id":"s","request_id":"r","kind":"schedule","jobs":\#(jobs)}"#).isDisplayable)
@@ -72,6 +81,7 @@ struct ApprovalKindTests {
         #expect(batch?.kind == .schedule)
         #expect(batch?.jobs.map(\.index) == [1, 2])
         #expect(decode(#""approval_kind":"schedule_edit""#)?.kind == .scheduleEdit)
+        #expect(decode(#""approval_kind":"spend""#)?.kind == .spend)
         // These carry no path or host there, so they stay visible as commands.
         #expect(decode(#""approval_kind":"access","command":"x""#)?.kind == .command)
         #expect(decode(#""command":"x""#)?.kind == .command)

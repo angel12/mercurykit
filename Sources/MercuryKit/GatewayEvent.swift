@@ -315,6 +315,9 @@ public enum ApprovalKind: Sendable, Equatable {
     case schedule
     /// The agent changes an existing job; `description` lists each change.
     case scheduleEdit
+    /// One paid job, such as a video (after hermes v1.1.2): `description` is
+    /// its price and what it buys. A yes covers this job only.
+    case spend
 }
 
 /// One job of a batched `schedule` approval. `index` (1-based) is what the
@@ -440,13 +443,13 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
         self.why = event.payload["why"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
 
         // A session authority uses `kind` for the prompt type and puts the
-        // card's own kind in `approval_kind`. Only the schedule kinds are read
-        // from it: its access and network prompts carry no `path` or `host`,
-        // so they stay command cards.
+        // card's own kind in `approval_kind`. Only the kinds whose body
+        // is their description are read from it: its access and network
+        // prompts carry no `path` or `host`, so they stay command cards.
         var kind = event.payload["kind"]?.stringValue
         if kind == "approval",
             let own = event.payload["approval_kind"]?.stringValue,
-            own == "schedule" || own == "schedule_edit"
+            ["schedule", "schedule_edit", "spend"].contains(own)
         {
             kind = own
         }
@@ -486,6 +489,8 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
             }
         case "schedule_edit":
             self.kind = .scheduleEdit
+        case "spend":
+            self.kind = .spend
         default:
             return nil
         }
