@@ -125,6 +125,11 @@ public actor HermesConnection {
     /// of committing a second branch (`mutateSession`'s revision-conflict
     /// retry would otherwise turn the overlap into a duplicate chat).
     var branchesInFlight: [BranchPoint: Task<BranchResult, any Error>] = [:]
+    /// Rewinds whose reply was lost, by session (`rewindTurns`). They outlive
+    /// the socket: the server may have committed them.
+    var unansweredRewinds: [SessionKey: UnansweredRewind] = [:]
+    /// Sessions with a `rewindTurns` running.
+    var rewinding: Set<String> = []
     /// The newest event `seq` seen per session (by the session id events
     /// carry), the cursors `client.hello` asks the backend to replay from.
     /// Survives reconnects; dropped when the session is closed or the
@@ -305,7 +310,12 @@ public actor HermesConnection {
         try Task.checkCancellation()
         guard let gateway, case .ready = phase else { throw HermesError.notConnected }
         let params = speaksSessionAuthority ? stampingProfile(method, params) : params
-        return try await gateway.request(method, params: params, timeout: timeout)
+        let result = try await gateway.request(method, params: params, timeout: timeout)
+        if method == "prompt.submit", let sessionID = params?["session_id"]?.stringValue {
+            // The chat moved on: the next rewind is a new one, not a repeat.
+            unansweredRewinds[SessionKey(sessionID, profile: params?["profile"]?.stringValue)] = nil
+        }
+        return result
     }
 
     /// Session-scoped methods that may carry `profile` on a session
@@ -343,7 +353,7 @@ public actor HermesConnection {
         // ProfileParams; names its session as `owner.session_id` (contract 8)
         "connection.respond",
         // tui_gateway live_session verbs (Task 1 probe, VERIFICATION.md)
-        "process.list", "process.kill",
+        "process.list", "process.kill", "process.stop",
     ]
 
     /// `params` with the session's remembered `profile` added, when `method`

@@ -91,6 +91,7 @@ struct SessionProfileRoutingTests {
         _ = try? await connection.userSlashCommands(sessionID: sid)
         _ = try? await connection.listProcesses(sessionID: sid)
         _ = try? await connection.killProcess(sessionID: sid, processID: "proc_1")
+        _ = try? await connection.stopBackgroundWork(sessionID: sid)
         _ = try? await connection.respondConnection(
             sessionID: sid, opID: "op-1", answer: ConnectionAnswer(targets: []), desktopContract: 8)
         _ = try? await connection.respondConnection(
@@ -110,7 +111,7 @@ struct SessionProfileRoutingTests {
         // `session_id` (7), and `clarify.lock` naming none at all.
         "file.attach", "model.options", "commands.catalog", "connection.respond", "clarify.lock",
         // tui_gateway live_session verbs (Task 1 probe, VERIFICATION.md)
-        "process.list", "process.kill",
+        "process.list", "process.kill", "process.stop",
     ]
 
     @Test func aProfiledSessionStampsEverySessionCall() async throws {

@@ -59,6 +59,13 @@ public enum HermesError: Error, LocalizedError, Sendable {
                 case RefusalReason.coordinationUnavailable:
                     return
                         "The server can't verify who owns this session. Its active-session registry needs repair — check the backend."
+                case RefusalReason.unsupportedCommand:
+                    return ["Hermes can't run that command in this chat.", rpcDetail]
+                        .compactMap { $0 }.joined(separator: " ")
+                case "revision_conflict", "stale_generation":
+                    return "This chat changed in the meantime, so nothing was done. Try again."
+                case "invalid_params" where rpcDetail?.hasPrefix("compacted:") == true:
+                    return "That message was summarized when the chat was compressed, so it can't be changed."
                 default:
                     break
                 }
@@ -158,12 +165,21 @@ public enum HermesError: Error, LocalizedError, Sendable {
         /// may already be queued, so never offer Retry: a second copy would
         /// run. Tell the user to check the chat first.
         public static let sessionOwnerUnconfirmed = "SESSION_OWNER_UNCONFIRMED"
+        /// A slash command this chat can't run. `rpcDetail`, when present,
+        /// says what to use instead.
+        public static let unsupportedCommand = "unsupported_command"
     }
 
     /// The `data.reason` of an `.rpcError`, when the server attached one.
     public var rpcReason: String? {
         guard case .rpcError(_, _, let data) = self else { return nil }
         return data?["reason"]?.stringValue
+    }
+
+    /// The `data.detail` of an `.rpcError`, when the server attached one.
+    public var rpcDetail: String? {
+        guard case .rpcError(_, _, let data) = self else { return nil }
+        return data?["detail"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The command a session authority refused files for, before running

@@ -379,6 +379,38 @@ extension HermesConnection {
         return Set(names.map { $0.drop { $0 == "/" }.lowercased() })
     }
 
+    /// The names (lowercased, no slash) of the commands this chat refuses,
+    /// from `commands.catalog`: a client offers one only when it runs it
+    /// itself. Empty on the legacy wire, which runs them all, and on a server
+    /// that doesn't say (no `slash_exec`). A command the user defined under
+    /// one of these names is refused too: the built-in wins.
+    public func refusedSlashCommands(sessionID: String) async throws -> Set<String> {
+        guard speaksSessionAuthority else { return [] }
+        return Self.refusedCommands(
+            catalog: try await request(
+                "commands.catalog", params: ["session_id": .string(sessionID)], timeout: 5))
+    }
+
+    static func refusedCommands(catalog: JSONValue) -> Set<String> {
+        func key(_ name: String) -> String { String(name.drop { $0 == "/" }).lowercased() }
+        guard case .object(let commands)? = catalog["commands"],
+            commands.values.contains(where: { $0["slash_exec"]?.boolValue != nil })
+        else { return [] }
+        var refused = Set(commands.filter { $0.value["slash_exec"]?.boolValue == false }.map { key($0.key) })
+        let known = Set(commands.keys.map(key))
+        for category in catalog["categories"]?.arrayValue ?? [] {
+            let names = (category["pairs"]?.arrayValue ?? [])
+                .compactMap { $0.arrayValue?.first?.stringValue }.map(key)
+            switch category["name"]?.stringValue {
+            case "User commands", "Plugin commands": break
+            // Listed without a `commands` entry: one only Hermes's own
+            // terminal app runs (`/logs`, `/mouse`).
+            default: refused.formUnion(names.filter { !known.contains($0) })
+            }
+        }
+        return refused
+    }
+
     /// `prompt.btw` — a side question answered from a snapshot of the
     /// conversation while the current turn keeps going. The answer arrives
     /// as a `btw.complete` event carrying the returned task id. `attachments`

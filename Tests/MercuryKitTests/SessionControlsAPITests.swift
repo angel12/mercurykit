@@ -305,6 +305,39 @@ struct SessionControlsAPITests {
         #expect(names == ["rv", "up"])
     }
 
+    /// `/logs` is listed without a `commands` entry: only the terminal app
+    /// runs it. The user's own `/undo` is refused as well: the built-in wins.
+    @Test func refusedCommandsComeFromTheCatalog() throws {
+        func refused(_ json: String) throws -> Set<String> {
+            HermesConnection.refusedCommands(
+                catalog: try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+        }
+        #expect(
+            try refused(
+                #"""
+                {"commands":{"/skin":{"slash_exec":false},"/q":{"slash_exec":false},"/undo":{"slash_exec":false},
+                             "/status":{"slash_exec":true},"/plug":{"desktop":null}},
+                 "categories":[{"name":"Session","pairs":[["/status","Status"],["/skin","Skin"]]},
+                               {"name":"TUI","pairs":[["/logs","Logs"]]},
+                               {"name":"User commands","pairs":[["/Undo","exec: git"],["/up","exec: uptime"]]},
+                               {"name":"Plugin commands","pairs":[["/plug","Plugin"],["/other","Plugin"]]}]}
+                """#) == ["skin", "q", "undo", "logs"])
+        // A server that doesn't say hides nothing.
+        #expect(
+            try refused(#"{"commands":{"/skin":{"desktop":null}},"categories":[{"name":"TUI","pairs":[["/logs","L"]]}]}"#)
+                .isEmpty)
+    }
+
+    @Test func aRefusedCommandSaysWhatToUseInstead() {
+        func text(_ data: JSONValue) -> String? {
+            HermesError.rpcError(code: 4001, message: "unsupported_command", data: data).errorDescription
+        }
+        #expect(text(["reason": "unsupported_command"]) == "Hermes can't run that command in this chat.")
+        #expect(
+            text(["reason": "unsupported_command", "detail": "Run `hermes backup --quick` in a terminal."])
+                == "Hermes can't run that command in this chat. Run `hermes backup --quick` in a terminal.")
+    }
+
     // MARK: Helpers
 
     private func withGatewayExpectingError(

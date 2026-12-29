@@ -579,17 +579,25 @@ extension HermesConnection {
         sessionID: String, timeout: TimeInterval = 300
     ) async throws -> String {
         if speaksSessionAuthority {
-            // No session.compress on an authority: compression is a mutation,
-            // fenced by revision and the session's execution generation.
-            let result = try await mutateSession(
-                sessionID: sessionID, operation: "compress", payload: [:], fenced: true)
-            return result["status"]?.stringValue ?? "compressed"
+            return try await compress(sessionID: sessionID).status
         }
         let result = try await request(
             "session.compress",
             params: .object(["session_id": .string(sessionID)]),
             timeout: timeout)
         return result["status"]?.stringValue ?? "compressed"
+    }
+
+    /// `/compress [arg]` on a session authority (`requireAuthority`): no
+    /// session.compress there, compression is a mutation, fenced by revision
+    /// and the session's execution generation. The server reads `arg` as
+    /// typed: what to focus on, `here [N]`, or `--preview`.
+    public func compress(sessionID: String, arg: String = "") async throws -> CompressionReport {
+        try requireAuthority("session.mutate")
+        return CompressionReport(
+            result: try await mutateSession(
+                sessionID: sessionID, operation: "compress",
+                payload: arg.isEmpty ? [:] : ["focus": .string(arg)], fenced: true))
     }
 
     /// A profile's avatar image, or nil when the profile has none
