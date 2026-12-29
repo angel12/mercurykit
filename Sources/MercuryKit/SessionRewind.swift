@@ -58,11 +58,15 @@ public struct StoppedBackgroundWork: Sendable, Equatable {
 
 extension TranscriptMessage {
     /// A message the user typed that a rewind may start at: a row the chat
-    /// shows as theirs. The server marks every row it wrote in the user's name
-    /// with another `display_kind`, a bare compression summary included.
+    /// shows as theirs. The server marks the rows it wrote in the user's name
+    /// with another `display_kind` (a bare compression summary is `hidden`),
+    /// or with `model_only` and no display text.
     var isRewindTarget: Bool {
         guard role == "user", rowID != nil, ["", "steer", "content_refused"].contains(displayKind ?? "")
         else { return false }
+        if displayMetadata?["model_only"]?.boolValue == true || raw["display_content"]?.stringValue == "" {
+            return false
+        }
         func flag(_ key: String) -> Bool? {
             raw[key]?.boolValue ?? raw[key]?.intValue.map { $0 != 0 }
         }
@@ -90,6 +94,14 @@ extension HermesConnection {
     ) async throws -> RewoundTurns? {
         try requireAuthority("session.mutate")
         guard turns > 0 else { return nil }
+        // One at a time: a second would replace the first's request while its
+        // reply can still be lost.
+        guard rewinding.insert(sessionID).inserted else {
+            throw HermesError.sessionBusy(message: "a rewind is running", field: nil)
+        }
+        defer { rewinding.remove(sessionID) }
+        // Read and write the same profile's copy of the session.
+        let profile = profile.flatMap { $0.isEmpty ? nil : $0 } ?? sessionProfiles[sessionID]
         var revision = sessionRevisions[sessionID]
         var generation = executionGenerations[sessionID]
         do {
@@ -104,7 +116,7 @@ extension HermesConnection {
         guard let revision, let generation else {
             throw HermesError.malformedResponse("no revision known for \(sessionID); reopen the session")
         }
-        if let unanswered = unansweredRewinds[sessionID],
+        if let unanswered = unansweredRewinds[sessionID], unanswered.params["profile"]?.stringValue == profile,
             unanswered.revision != revision || unanswered.generation != generation
         {
             // It committed, or something else did: then this conflicts, and
@@ -114,15 +126,16 @@ extension HermesConnection {
         guard let target = try await rewindTarget(storedID: storedID, turns: turns, profile: profile),
             let rowID = target.rowID
         else { return nil }
+        var params: [String: JSONValue] = [
+            "session_id": .string(sessionID), "request_id": .string(UUID().uuidString.lowercased()),
+            "expected_revision": .number(Double(revision)),
+            "expected_generation": .number(Double(generation)), "operation": "rewind",
+            "payload": ["target_message_id": .number(Double(rowID))],
+        ]
+        if let profile { params["profile"] = .string(profile) }
         return try await sendRewind(
             UnansweredRewind(
-                params: [
-                    "session_id": .string(sessionID), "request_id": .string(UUID().uuidString.lowercased()),
-                    "expected_revision": .number(Double(revision)),
-                    "expected_generation": .number(Double(generation)), "operation": "rewind",
-                    "payload": ["target_message_id": .number(Double(rowID))],
-                ],
-                revision: revision, generation: generation,
+                params: .object(params), revision: revision, generation: generation,
                 removes: RewoundTurns(turns: turns, message: target)),
             sessionID: sessionID)
     }

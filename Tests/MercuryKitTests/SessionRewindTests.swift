@@ -116,6 +116,7 @@ struct SessionRewindTests {
                 #"{"id":3,"role":"user","content":"job done","display_kind":"process_complete"}"#,
                 #"{"id":4,"role":"user","content":"old","compacted":1,"active":0}"#,
                 #"{"id":5,"role":"user","content":"[CONTEXT COMPACTION] x","display_kind":"hidden"}"#,
+                #"{"id":6,"role":"user","content":"restated","display_content":"","display_metadata":{"model_only":true}}"#,
                 #"{"role":"user","content":"not stored yet"}"#,
             ])
         ]

@@ -128,6 +128,8 @@ public actor HermesConnection {
     /// Rewinds whose reply was lost, by session (`rewindTurns`). They outlive
     /// the socket: the server may have committed them.
     var unansweredRewinds: [String: UnansweredRewind] = [:]
+    /// Sessions with a `rewindTurns` running.
+    var rewinding: Set<String> = []
     /// The newest event `seq` seen per session (by the session id events
     /// carry), the cursors `client.hello` asks the backend to replay from.
     /// Survives reconnects; dropped when the session is closed or the
