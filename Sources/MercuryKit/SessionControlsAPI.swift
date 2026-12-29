@@ -368,8 +368,9 @@ extension HermesConnection {
     /// `prompt.btw` — a side question answered from a snapshot of the
     /// conversation while the current turn keeps going. The answer arrives
     /// as a `btw.complete` event carrying the returned task id. `attachments`
-    /// names uploads staged on this session; a backend that can't take them
-    /// refuses the question.
+    /// names uploads staged on this session. For a session authority only: one
+    /// too old for them refuses the question, but the legacy socket can ask it
+    /// without the files and leave them staged for the next prompt.
     @discardableResult
     public func askSideQuestion(
         sessionID: String, text: String, attachments: [StagedUpload] = []

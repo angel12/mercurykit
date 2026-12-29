@@ -88,6 +88,7 @@ struct SessionProfileRoutingTests {
         try? await connection.interruptSession(sessionID: sid)
         _ = try? await connection.attachFile(sessionID: sid, dataURL: "data:text/plain;base64,aGk=")
         _ = try? await connection.modelOptions(sessionID: sid)
+        _ = try? await connection.userSlashCommands(sessionID: sid)
         _ = try? await connection.listProcesses(sessionID: sid)
         _ = try? await connection.killProcess(sessionID: sid, processID: "proc_1")
         _ = try? await connection.respondConnection(
@@ -107,7 +108,7 @@ struct SessionProfileRoutingTests {
         // `model.options` through their legacy handlers, `connection.respond`
         // naming its session as `owner.session_id` (contract 8) or
         // `session_id` (7), and `clarify.lock` naming none at all.
-        "file.attach", "model.options", "connection.respond", "clarify.lock",
+        "file.attach", "model.options", "commands.catalog", "connection.respond", "clarify.lock",
         // tui_gateway live_session verbs (Task 1 probe, VERIFICATION.md)
         "process.list", "process.kill",
     ]

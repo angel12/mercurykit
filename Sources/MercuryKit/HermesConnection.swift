@@ -338,7 +338,7 @@ public actor HermesConnection {
         "session.worktrees",
         "subagent.list", "subagent.tail", "subagent.steer", "subagent.interrupt",
         // non-canonical, legacy contract declares profile
-        "slash.exec", "command.dispatch", "complete.slash", "prompt.btw",
+        "slash.exec", "command.dispatch", "complete.slash", "commands.catalog", "prompt.btw",
         "file.attach", "model.options",
         // ProfileParams; names its session as `owner.session_id` (contract 8)
         "connection.respond",
