@@ -8,8 +8,8 @@ import Foundation
 public struct RewoundTurns: Sendable, Equatable {
     /// How many of the user's messages went.
     public var turns: Int
-    /// The oldest of them as the server stored it (`target_message`), to put
-    /// back in the composer.
+    /// The oldest of them, as the transcript showed it, to put back in the
+    /// composer.
     public var message: TranscriptMessage
 
     public init(turns: Int, message: TranscriptMessage) {
@@ -22,7 +22,9 @@ public struct RewoundTurns: Sendable, Equatable {
 /// server answers with the original receipt if it did commit.
 struct UnansweredRewind: Sendable {
     var params: JSONValue
-    var turns: Int
+    var revision: Int
+    var generation: Int
+    var removes: RewoundTurns
 }
 
 /// What `/compress` did.
@@ -55,21 +57,16 @@ public struct StoppedBackgroundWork: Sendable, Equatable {
 }
 
 extension TranscriptMessage {
-    /// A message the user typed that a rewind may start at. Desktop's
-    /// `isSelectableUserTurn`: not a row the server wrote in the user's name,
-    /// not one compression archived, and not a compression summary.
+    /// A message the user typed that a rewind may start at: a row the chat
+    /// shows as theirs. The server marks every row it wrote in the user's name
+    /// with another `display_kind`, a bare compression summary included.
     var isRewindTarget: Bool {
-        guard role == "user", rowID != nil, ["", "steer"].contains(displayKind ?? "") else { return false }
+        guard role == "user", rowID != nil, ["", "steer", "content_refused"].contains(displayKind ?? "")
+        else { return false }
         func flag(_ key: String) -> Bool? {
             raw[key]?.boolValue ?? raw[key]?.intValue.map { $0 != 0 }
         }
-        if flag("archived") == true || (flag("compacted") == true && flag("active") != true) { return false }
-        // The stored content: `text` is the display copy, without the marker.
-        let stored =
-            raw["content"]?.stringValue
-            ?? raw["content"]?.arrayValue?.compactMap { $0["text"]?.stringValue }.joined(separator: "\n") ?? text
-        return !["[CONTEXT COMPACTION", "[CONTEXT SUMMARY]:", "[END OF PRIOR CONTEXT"]
-            .contains(where: stored.contains)
+        return flag("archived") != true && !(flag("compacted") == true && flag("active") != true)
     }
 }
 
@@ -85,23 +82,14 @@ extension HermesConnection {
     /// whatever was added in between.
     ///
     /// After a lost reply the next call for this session repeats that request
-    /// instead of removing more, and returns what it removed, unless a prompt
-    /// was sent since.
+    /// instead of removing more, and returns what it removed. Not when the
+    /// session hasn't changed since (it never arrived, and this call's `turns`
+    /// count), nor once a later prompt was accepted.
     public func rewindTurns(
         sessionID: String, storedID: String, turns: Int = 1, profile: String? = nil
     ) async throws -> RewoundTurns? {
         try requireAuthority("session.mutate")
         guard turns > 0 else { return nil }
-        if let unanswered = unansweredRewinds[sessionID] {
-            do {
-                return try await sendRewind(unanswered, sessionID: sessionID)
-            } catch let error as HermesError
-                where ["revision_conflict", "stale_generation"].contains(error.rpcReason ?? "")
-            {
-                // It never committed: this is a first attempt.
-            }
-        }
-
         var revision = sessionRevisions[sessionID]
         var generation = executionGenerations[sessionID]
         do {
@@ -116,7 +104,15 @@ extension HermesConnection {
         guard let revision, let generation else {
             throw HermesError.malformedResponse("no revision known for \(sessionID); reopen the session")
         }
-        guard let target = try await rewindTarget(storedID: storedID, turns: turns, profile: profile)
+        if let unanswered = unansweredRewinds[sessionID],
+            unanswered.revision != revision || unanswered.generation != generation
+        {
+            // It committed, or something else did: then this conflicts, and
+            // the user decides again on the chat as it is now.
+            return try await sendRewind(unanswered, sessionID: sessionID)
+        }
+        guard let target = try await rewindTarget(storedID: storedID, turns: turns, profile: profile),
+            let rowID = target.rowID
         else { return nil }
         return try await sendRewind(
             UnansweredRewind(
@@ -124,15 +120,16 @@ extension HermesConnection {
                     "session_id": .string(sessionID), "request_id": .string(UUID().uuidString.lowercased()),
                     "expected_revision": .number(Double(revision)),
                     "expected_generation": .number(Double(generation)), "operation": "rewind",
-                    "payload": ["target_message_id": .number(Double(target))],
+                    "payload": ["target_message_id": .number(Double(rowID))],
                 ],
-                turns: turns),
+                revision: revision, generation: generation,
+                removes: RewoundTurns(turns: turns, message: target)),
             sessionID: sessionID)
     }
 
-    /// The row id of the `turns`-th newest message the user typed. Pages back
+    /// The `turns`-th newest message the user typed. Pages back
     /// until it is found.
-    private func rewindTarget(storedID: String, turns: Int, profile: String?) async throws -> Int? {
+    private func rewindTarget(storedID: String, turns: Int, profile: String?) async throws -> TranscriptMessage? {
         var remaining = turns
         var offset = 0
         var cursor: String?
@@ -141,7 +138,7 @@ extension HermesConnection {
                 storedID: storedID, limit: 500, offset: offset, order: "latest", beforeCursor: cursor,
                 profile: profile)
             let targets = page.messages.filter(\.isRewindTarget)
-            if targets.count >= remaining { return targets[targets.count - remaining].rowID }
+            if targets.count >= remaining { return targets[targets.count - remaining] }
             guard page.hasMore == true, !page.messages.isEmpty else { return nil }
             remaining -= targets.count
             offset += page.messages.count
@@ -158,13 +155,11 @@ extension HermesConnection {
             if let next = result["execution_generation"]?.intValue {
                 noteExecutionGeneration(next, for: sessionID)
             }
-            guard result["rewound_count"]?.intValue != 0 else { return nil }
-            guard let message = result["target_message"].flatMap(TranscriptMessage.init(json:)) else {
-                throw HermesError.malformedResponse("session.mutate rewind returned no target_message")
-            }
-            return RewoundTurns(turns: rewind.turns, message: message)
+            return result["rewound_count"]?.intValue == 0 ? nil : rewind.removes
         } catch let HermesError.rpcError(code, message, data) {
-            unansweredRewinds[sessionID] = nil
+            // A named refusal wrote nothing. An unnamed failure may have
+            // struck after the commit, so it stays unanswered.
+            if data?["reason"]?.stringValue != nil { unansweredRewinds[sessionID] = nil }
             if data?["reason"]?.stringValue == "session_busy" {
                 throw HermesError.sessionBusy(message: message, field: data?["field"]?.stringValue)
             }

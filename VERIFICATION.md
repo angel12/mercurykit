@@ -7,13 +7,13 @@ Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.
 Follows Hermes `17b02973db5` (`gateway/session_commands.py`, `tui_gateway/command_discovery.py`, Desktop's `slash-session-commands.ts`). Additive, session authority only.
 
 - `slash.exec` refuses `/undo`, `/stop`, `/compress`, `/steer`, `/queue` and others with `unsupported_command`, although `complete.slash` suggests them. `refusedSlashCommands` lists them from `commands.catalog` (`slash_exec: false`). The error text now carries the server's hint.
-- `rewindTurns` is `/undo [N]`: `session.mutate rewind` at the Nth newest message the user typed. It reads the fences before the messages and never retries a conflict, as a retry with fresh fences could also remove a turn added in between. After a lost reply, the next call repeats the same request, unless a prompt was sent since.
+- `rewindTurns` is `/undo [N]`: `session.mutate rewind` at the Nth newest message the user typed. It reads the fences before the messages and never retries a conflict, as a retry with fresh fences could also remove a turn added in between. After a lost reply, the next call repeats the same request, unless the session is unchanged (it never arrived) or a later prompt was accepted.
 - `stopBackgroundWork` is `process.stop`, which on an authority ends only this session's processes and subagents. The legacy socket's ends every session's, so it is never sent there.
 - `compress(sessionID:arg:)` passes on what follows `/compress` and returns the server's report.
 
 ### Verified
 
-- `swift test`: **MercuryKit 843 tests / 105 suites**, all passing.
+- `swift test`: **MercuryKit 846 tests / 105 suites**, all passing.
 - Live against a throwaway Hermes `17b02973db5` (`hermes serve`): undo of one and of two messages, too many, an empty chat and a running turn; steer, stop, and compress with and without an argument (a chat too short to compress).
 
 ## 0.22.0 — paid jobs

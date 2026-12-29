@@ -14,6 +14,7 @@ struct SessionRewindTests {
         private var _mutate = SessionRewindTests.receipt
         private var _pages = [#"{"messages":[]}"#]
         private var _order: [String] = []
+        private var _revision = 9
         var mutate: String {
             get { lock.withLock { _mutate } }
             set { lock.withLock { _mutate = newValue } }
@@ -22,6 +23,10 @@ struct SessionRewindTests {
         var pages: [String] {
             get { lock.withLock { _pages } }
             set { lock.withLock { _pages = newValue } }
+        }
+        var revision: Int {
+            get { lock.withLock { _revision } }
+            set { lock.withLock { _revision = newValue } }
         }
         var order: [String] { lock.withLock { _order } }
         func note(_ step: String) { lock.withLock { _order.append(step) } }
@@ -46,7 +51,7 @@ struct SessionRewindTests {
         let rest = try await RoutedHTTPServer.start { request in
             if request.path.contains("/mutation-snapshot") {
                 script.note("fences")
-                return .init(200, #"{"session_id":"s1","exists":true,"runtime_revision":9,"runtime_generation":3}"#)
+                return .init(200, #"{"session_id":"s1","exists":true,"runtime_revision":\#(script.revision),"runtime_generation":3}"#)
             }
             guard request.path.contains("/messages") else { return .init(404) }
             script.note("messages")
@@ -82,8 +87,8 @@ struct SessionRewindTests {
         server.receivedFrames.filter { $0["method"]?.stringValue == "session.mutate" }.compactMap { $0["params"] }
     }
 
-    @Test(arguments: [(1, 5), (2, 3), (3, 1)])
-    func undoCutsAtTheNthNewestMessage(turns: Int, row: Int) async throws {
+    @Test(arguments: [(1, 5, "third"), (2, 3, "second"), (3, 1, "first")])
+    func undoCutsAtTheNthNewestMessage(turns: Int, row: Int, text: String) async throws {
         let script = Script()
         script.pages = [Self.threeTurns]
         let (rest, gateway, connection) = try await connect(script)
@@ -92,7 +97,7 @@ struct SessionRewindTests {
         let undone = try await connection.rewindTurns(sessionID: "s1", storedID: "s1", turns: turns)
 
         #expect(undone?.turns == turns)
-        #expect(undone?.message.text == "third")
+        #expect(undone?.message.text == text)
         let params = try #require(sent(gateway).last)
         #expect(params["operation"] == "rewind")
         #expect(params["payload"] == ["target_message_id": .number(Double(row))])
@@ -110,7 +115,7 @@ struct SessionRewindTests {
                 #"{"id":2,"role":"user","content":"steered","display_kind":"steer"}"#,
                 #"{"id":3,"role":"user","content":"job done","display_kind":"process_complete"}"#,
                 #"{"id":4,"role":"user","content":"old","compacted":1,"active":0}"#,
-                #"{"id":5,"role":"user","content":"[CONTEXT COMPACTION] x","display_content":"x"}"#,
+                #"{"id":5,"role":"user","content":"[CONTEXT COMPACTION] x","display_kind":"hidden"}"#,
                 #"{"role":"user","content":"not stored yet"}"#,
             ])
         ]
@@ -123,6 +128,24 @@ struct SessionRewindTests {
 
         #expect(try await connection.rewindTurns(sessionID: "s1", storedID: "s1", turns: 3) == nil)
         #expect(sent(gateway).count == 2)
+    }
+
+    /// Typed about a marker, merged with a summary, a skill, refused: each is
+    /// a message the chat shows, so skipping one would remove two.
+    @Test(arguments: [
+        (#""content":"what does [CONTEXT COMPACTION] mean?""#, "what does [CONTEXT COMPACTION] mean?"),
+        (#""content":"[CONTEXT COMPACTION] x ask","display_content":"ask""#, "ask"),
+        (#""content":"EXPANDED BODY","display_content":"/work fix it""#, "/work fix it"),
+        (#""content":"no","display_kind":"content_refused""#, "no"),
+    ])
+    func everyMessageTheChatShowsCounts(row: String, text: String) async throws {
+        let script = Script()
+        script.pages = [Self.page([#"{"id":1,"role":"user","content":"before"}"#, #"{"id":2,"role":"user",\#(row)}"#])]
+        let (rest, gateway, connection) = try await connect(script)
+        defer { rest.stop(); gateway.stop() }
+
+        #expect(try await connection.rewindTurns(sessionID: "s1", storedID: "s1")?.message.text == text)
+        #expect(sent(gateway).last?["payload"] == ["target_message_id": 2])
     }
 
     @Test func aLongTurnIsFoundOnAnOlderPage() async throws {
@@ -165,24 +188,38 @@ struct SessionRewindTests {
         } catch HermesError.sessionBusy {}
     }
 
-    /// The server may have committed it, so the same request goes again and
-    /// the turn before isn't taken too.
-    @Test func aRepeatAfterALostReplySendsTheSameRequest() async throws {
+    /// Sends `/undo turns` and gives up before the server answers.
+    private func loseReply(
+        _ connection: HermesConnection, _ gateway: TransportUnionLoopbackGatewayServer, turns: Int
+    ) async {
+        let lost = Task { try await connection.rewindTurns(sessionID: "s1", storedID: "s1", turns: turns) }
+        #expect(await transportEventually { self.sent(gateway).count == 1 })
+        lost.cancel()
+        _ = await lost.result
+    }
+
+    private func lostReply(turns: Int) async throws
+        -> (Script, RoutedHTTPServer, TransportUnionLoopbackGatewayServer, HermesConnection)
+    {
         let script = Script()
         script.pages = [Self.threeTurns]
         script.mutate = "LOST"
         let (rest, gateway, connection) = try await connect(script)
-        defer { rest.stop(); gateway.stop() }
-
-        let lost = Task { try await connection.rewindTurns(sessionID: "s1", storedID: "s1") }
-        #expect(await transportEventually { self.sent(gateway).count == 1 })
-        lost.cancel()
-        _ = await lost.result
-
+        await loseReply(connection, gateway, turns: turns)
         script.mutate = Self.receipt
+        return (script, rest, gateway, connection)
+    }
+
+    /// The session changed, so it may have committed: the same request goes
+    /// again and the turn before isn't taken too.
+    @Test func aRepeatAfterALostReplySendsTheSameRequest() async throws {
+        let (script, rest, gateway, connection) = try await lostReply(turns: 1)
+        defer { rest.stop(); gateway.stop() }
+        script.revision = 10
+
         let undone = try await connection.rewindTurns(sessionID: "s1", storedID: "s1", turns: 2)
         #expect(undone?.turns == 1)
-        #expect(sent(gateway).count == 2)
+        #expect(undone?.message.text == "third")
         #expect(sent(gateway)[0] == sent(gateway)[1])
 
         // Answered: the next is a new one.
@@ -190,19 +227,38 @@ struct SessionRewindTests {
         #expect(sent(gateway)[2]["request_id"] != sent(gateway)[0]["request_id"])
     }
 
-    @Test func aPromptSentSinceEndsTheRepeat() async throws {
-        let script = Script()
-        script.pages = [Self.threeTurns]
-        script.mutate = "LOST"
-        let (rest, gateway, connection) = try await connect(script)
+    /// Nothing changed, so it never arrived: `/undo 3` must not come back as
+    /// the answer to `/undo`.
+    @Test func aRequestThatNeverArrivedIsDropped() async throws {
+        let (_, rest, gateway, connection) = try await lostReply(turns: 3)
         defer { rest.stop(); gateway.stop() }
-        let lost = Task { try await connection.rewindTurns(sessionID: "s1", storedID: "s1") }
-        #expect(await transportEventually { self.sent(gateway).count == 1 })
-        lost.cancel()
-        _ = await lost.result
+
+        let undone = try await connection.rewindTurns(sessionID: "s1", storedID: "s1")
+        #expect(undone?.turns == 1)
+        #expect(sent(gateway)[1]["payload"] == ["target_message_id": 5])
+    }
+
+    /// Someone else changed the chat: the repeat conflicts, and no new target
+    /// is picked for the user.
+    @Test func aRepeatThatConflictsRemovesNothing() async throws {
+        let (script, rest, gateway, connection) = try await lostReply(turns: 1)
+        defer { rest.stop(); gateway.stop() }
+        script.revision = 12
+        script.mutate = #"!{"code":4001,"message":"revision_conflict","data":{"reason":"revision_conflict"}}"#
+
+        await #expect(throws: HermesError.self) {
+            try await connection.rewindTurns(sessionID: "s1", storedID: "s1")
+        }
+        #expect(sent(gateway).count == 2)
+        #expect(sent(gateway)[0] == sent(gateway)[1])
+    }
+
+    @Test func aPromptAcceptedSinceEndsTheRepeat() async throws {
+        let (script, rest, gateway, connection) = try await lostReply(turns: 1)
+        defer { rest.stop(); gateway.stop() }
+        script.revision = 10
 
         _ = try await connection.request("prompt.submit", params: ["session_id": "s1", "text": "hi"])
-        script.mutate = Self.receipt
         _ = try await connection.rewindTurns(sessionID: "s1", storedID: "s1")
         #expect(sent(gateway)[1]["request_id"] != sent(gateway)[0]["request_id"])
     }

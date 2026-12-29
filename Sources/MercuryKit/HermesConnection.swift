@@ -308,11 +308,12 @@ public actor HermesConnection {
         try Task.checkCancellation()
         guard let gateway, case .ready = phase else { throw HermesError.notConnected }
         let params = speaksSessionAuthority ? stampingProfile(method, params) : params
+        let result = try await gateway.request(method, params: params, timeout: timeout)
         if method == "prompt.submit", let sessionID = params?["session_id"]?.stringValue {
-            // The chat moves on: the next rewind is a new one, not a repeat.
+            // The chat moved on: the next rewind is a new one, not a repeat.
             unansweredRewinds[sessionID] = nil
         }
-        return try await gateway.request(method, params: params, timeout: timeout)
+        return result
     }
 
     /// Session-scoped methods that may carry `profile` on a session

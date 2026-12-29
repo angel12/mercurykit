@@ -306,7 +306,7 @@ struct SessionControlsAPITests {
     }
 
     /// `/logs` is listed without a `commands` entry: only the terminal app
-    /// runs it. `/undo` here is the user's own command, so it runs.
+    /// runs it. The user's own `/undo` is refused as well: the built-in wins.
     @Test func refusedCommandsComeFromTheCatalog() throws {
         func refused(_ json: String) throws -> Set<String> {
             HermesConnection.refusedCommands(
@@ -321,7 +321,7 @@ struct SessionControlsAPITests {
                                {"name":"TUI","pairs":[["/logs","Logs"]]},
                                {"name":"User commands","pairs":[["/Undo","exec: git"],["/up","exec: uptime"]]},
                                {"name":"Plugin commands","pairs":[["/plug","Plugin"],["/other","Plugin"]]}]}
-                """#) == ["skin", "q", "logs"])
+                """#) == ["skin", "q", "undo", "logs"])
         // A server that doesn't say hides nothing.
         #expect(
             try refused(#"{"commands":{"/skin":{"desktop":null}},"categories":[{"name":"TUI","pairs":[["/logs","L"]]}]}"#)

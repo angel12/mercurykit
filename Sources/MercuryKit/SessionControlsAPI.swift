@@ -383,11 +383,12 @@ extension HermesConnection {
     /// from `commands.catalog`: a client offers one only when it runs it
     /// itself. Empty on the legacy wire, which runs them all, and on a server
     /// that doesn't say (no `slash_exec`). A command the user defined under
-    /// the same name runs, so it isn't listed.
+    /// one of these names is refused too: the built-in wins.
     public func refusedSlashCommands(sessionID: String) async throws -> Set<String> {
         guard speaksSessionAuthority else { return [] }
         return Self.refusedCommands(
-            catalog: try await request("commands.catalog", params: ["session_id": .string(sessionID)]))
+            catalog: try await request(
+                "commands.catalog", params: ["session_id": .string(sessionID)], timeout: 5))
     }
 
     static func refusedCommands(catalog: JSONValue) -> Set<String> {
@@ -401,8 +402,7 @@ extension HermesConnection {
             let names = (category["pairs"]?.arrayValue ?? [])
                 .compactMap { $0.arrayValue?.first?.stringValue }.map(key)
             switch category["name"]?.stringValue {
-            case "User commands": refused.subtract(names)
-            case "Plugin commands": break
+            case "User commands", "Plugin commands": break
             // Listed without a `commands` entry: one only Hermes's own
             // terminal app runs (`/logs`, `/mouse`).
             default: refused.formUnion(names.filter { !known.contains($0) })
