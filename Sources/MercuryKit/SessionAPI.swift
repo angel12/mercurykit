@@ -13,6 +13,8 @@ public struct PromptSubmission: Sendable, Equatable {
     /// True when the prompt joined the queue of the gateway that owns this
     /// session rather than running here.
     public var forwarded: Bool
+    /// The server is too old for `reply_to` and took the prompt without it.
+    public var droppedReply = false
 
     public init(status: String?, admissionID: String? = nil, forwarded: Bool = false) {
         self.status = status
@@ -287,15 +289,53 @@ extension HermesConnection {
     /// `submissionID` is the authority's admission key: pass the same one when
     /// retrying the same user send so the owner admits it once. Ignored on the
     /// legacy wire; minted per call when nil.
+    ///
+    /// `replyTo` quotes an earlier message. A reply sent while a turn runs is
+    /// queued, never steered in. A backend before v1.0.8 refuses the key
+    /// before it takes the prompt; the prompt then goes once more without it
+    /// and the receipt says so (`droppedReply`).
     public func submit(
         sessionID: String, text: String, interrupted: Bool = false, voiceTurn: Bool = false,
-        submissionID: String? = nil, attachments: [StagedUpload] = []
+        submissionID: String? = nil, attachments: [StagedUpload] = [], replyTo: ReplyTarget? = nil
+    ) async throws -> PromptSubmission {
+        guard let replyTo else {
+            return try await submit(
+                sessionID: sessionID, text: text, interrupted: interrupted, voiceTurn: voiceTurn,
+                submissionID: submissionID, attachments: attachments, reply: nil)
+        }
+        // The retry is the same send, so it goes out under the same id.
+        let submissionID = submissionID ?? UUID().uuidString.lowercased()
+        do {
+            return try await submit(
+                sessionID: sessionID, text: text, interrupted: interrupted, voiceTurn: voiceTurn,
+                submissionID: submissionID, attachments: attachments, reply: replyTo.wire)
+        } catch let error as HermesError where Self.refusesReply(error) {
+            var receipt = try await submit(
+                sessionID: sessionID, text: text, interrupted: interrupted, voiceTurn: voiceTurn,
+                submissionID: submissionID, attachments: attachments, reply: nil)
+            receipt.droppedReply = true
+            return receipt
+        }
+    }
+
+    /// The legacy wire names the unknown key. A session authority only says
+    /// `invalid_params`: when something else was wrong, the retry says so too.
+    private static func refusesReply(_ error: HermesError) -> Bool {
+        if case .rpcError(4000, let message, _) = error { return message.contains("reply_to") }
+        if case .rpcError(4001, _, _) = error { return error.rpcReason == "invalid_params" }
+        return false
+    }
+
+    private func submit(
+        sessionID: String, text: String, interrupted: Bool, voiceTurn: Bool,
+        submissionID: String?, attachments: [StagedUpload], reply: JSONValue?
     ) async throws -> PromptSubmission {
         var params: [String: JSONValue] = [
             "session_id": .string(sessionID),
             "text": .string(text),
         ]
         if interrupted { params["interrupted"] = .bool(true) }
+        params["reply_to"] = reply
         if speaksSessionAuthority {
             // The authority knows voice_turn, so there is no retry to make;
             // the submission id is what makes the admission idempotent.
