@@ -347,7 +347,7 @@ func adoptMediaAttachments(connection: HermesConnection, rest: HermesRESTClient)
 func adoptHermesV11(connection: HermesConnection, endpoint: ServerEndpoint, approval: ApprovalRequest) async throws {
     switch approval.kind {
     case .schedule, .scheduleEdit: break
-    case .command, .access, .network: break
+    case .command, .access, .network, .spend: break
     }
     let include = approval.jobs.map(\.index)
     _ = approval.jobs.map { ($0.id, $0.name, $0.summary) }
