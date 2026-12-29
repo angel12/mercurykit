@@ -1,6 +1,18 @@
 # Standalone MercuryKit verification
 
-Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.19.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.20.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+
+## 0.20.0 — quote replies
+
+Follows Hermes v1.0.8 (`agent/reply_quote.py`), read at v1.1.2. Additive; both wires take the same field.
+
+- `ReplyTarget` is `prompt.submit`'s `reply_to`: who wrote the message, one line of it (240 characters, as Desktop), and the client's or the stored id. `TranscriptMessage.replyTo` reads it back from the user row.
+- `submit(…, replyTo:)`. A backend before v1.0.8 refuses the key before it takes the prompt, so the prompt goes once more without it, under the same submission id, and the receipt has `droppedReply`.
+
+### Verified
+
+- `swift test`: **MercuryKit 826 tests / 104 suites** and **MercuryVoiceEngine 338 / 49**, all passing.
+- `scripts/check-api-constraints.py`: pass.
 
 ## 0.19.0 — push while away, computer presence
 

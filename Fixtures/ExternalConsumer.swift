@@ -375,3 +375,12 @@ func adoptApprovalContext(approval: ApprovalRequest) {
         networkPolicy: .unrestricted, networkSource: .configured)
     _ = (ApprovalEffect(action: .draft), ApprovalFileDiff(path: "/p", diff: "+a"))
 }
+
+/// 0.20.0: quote replies.
+func adoptQuoteReplies(connection: HermesConnection, message: TranscriptMessage) async throws {
+    let target = ReplyTarget(author: .assistant, text: message.text, messageID: message.id, rowID: message.rowID)
+    let receipt = try await connection.submit(sessionID: "s1", text: "why?", replyTo: target)
+    _ = receipt.droppedReply
+    _ = message.replyTo.map { ($0.author == .user, $0.excerpt, $0.messageID, $0.rowID) }
+    _ = ReplyTarget(json: ["author": "user", "excerpt": "x", "row_id": 1])
+}
