@@ -108,14 +108,25 @@ struct PushDevicesAPITests {
 
     @Test func preferencesDefaultToTrueAndDropUnknownKeys() {
         #expect(PushPreferences() == PushPreferences(
-            approval: true, responseReady: true, turnFailed: true, taskDone: true, cron: true))
+            approval: true, inputNeeded: true, responseReady: true, turnFailed: true, taskDone: true, cron: true))
         let decoded = PushPreferences(json: .object(["cron": .bool(false), "surprise": .bool(false)]))
         #expect(decoded == PushPreferences(cron: false))
+        #expect(PushPreferences(json: PushPreferences(inputNeeded: false).json) == PushPreferences(inputNeeded: false))
+    }
+
+    /// Apps persist preferences: one saved before `inputNeeded` existed must not fail to load.
+    @Test func storedPreferencesFromBeforeAKindStillDecode() throws {
+        let old = #"{"approval":false,"responseReady":true,"turnFailed":true,"taskDone":true,"cron":false}"#
+        #expect(try JSONDecoder().decode(PushPreferences.self, from: Data(old.utf8))
+            == PushPreferences(approval: false, cron: false))
+        let current = PushPreferences(inputNeeded: false)
+        #expect(try JSONDecoder().decode(PushPreferences.self, from: JSONEncoder().encode(current)) == current)
     }
 
     @Test(arguments: [
         (#""session_scope":"owned","#, PushSessionScope?.some(.owned)),
         (#""session_scope":"all","#, PushSessionScope?.some(.all)),
+        (#""session_scope":"owned_or_away","#, PushSessionScope?.some(.ownedOrAway)),
         (#""session_scope":"mine","#, nil),
         ("", nil),
     ])

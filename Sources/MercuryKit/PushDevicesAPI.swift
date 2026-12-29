@@ -3,34 +3,47 @@ import Foundation
 /// Which event kinds a paired device receives. Every kind defaults to on.
 public struct PushPreferences: Sendable, Equatable, Codable {
     public var approval: Bool
+    /// Questions and password prompts. Plugins from before `input_needed` ignore it and never send one.
+    public var inputNeeded: Bool
     public var responseReady: Bool
     public var turnFailed: Bool
     public var taskDone: Bool
     public var cron: Bool
 
     public init(
-        approval: Bool = true, responseReady: Bool = true, turnFailed: Bool = true,
+        approval: Bool = true, inputNeeded: Bool = true, responseReady: Bool = true, turnFailed: Bool = true,
         taskDone: Bool = true, cron: Bool = true
     ) {
         self.approval = approval
+        self.inputNeeded = inputNeeded
         self.responseReady = responseReady
         self.turnFailed = turnFailed
         self.taskDone = taskDone
         self.cron = cron
     }
 
+    /// Apps store this as JSON: a value saved before a kind existed must still decode.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        func flag(_ key: CodingKeys) throws -> Bool { try container.decodeIfPresent(Bool.self, forKey: key) ?? true }
+        self.init(
+            approval: try flag(.approval), inputNeeded: try flag(.inputNeeded),
+            responseReady: try flag(.responseReady), turnFailed: try flag(.turnFailed),
+            taskDone: try flag(.taskDone), cron: try flag(.cron))
+    }
+
     /// Missing or non-boolean keys default to `true`; unknown keys are dropped.
     init(json: JSONValue?) {
         func flag(_ key: String) -> Bool { json?[key]?.boolValue ?? true }
         self.init(
-            approval: flag("approval"), responseReady: flag("response_ready"), turnFailed: flag("turn_failed"),
-            taskDone: flag("task_done"), cron: flag("cron"))
+            approval: flag("approval"), inputNeeded: flag("input_needed"), responseReady: flag("response_ready"),
+            turnFailed: flag("turn_failed"), taskDone: flag("task_done"), cron: flag("cron"))
     }
 
     var json: JSONValue {
         .object([
-            "approval": .bool(approval), "response_ready": .bool(responseReady), "turn_failed": .bool(turnFailed),
-            "task_done": .bool(taskDone), "cron": .bool(cron),
+            "approval": .bool(approval), "input_needed": .bool(inputNeeded), "response_ready": .bool(responseReady),
+            "turn_failed": .bool(turnFailed), "task_done": .bool(taskDone), "cron": .bool(cron),
         ])
     }
 }
@@ -41,6 +54,10 @@ public enum PushSessionScope: String, Sendable, Equatable, Codable {
     case all
     /// Only sessions this device claimed last (`claimPushSession`), plus sessionless broadcasts and tests.
     case owned
+    /// As `owned`, plus every other session while the user is away from their computer. A plugin
+    /// from before this scope refuses it: `pairPushDevice` with HTTP 422, `updatePushSessionScope`
+    /// with `.featureUnsupported`.
+    case ownedOrAway = "owned_or_away"
 }
 
 /// A device paired with one Hermes profile, as the plugin reports it (credentials never leave Hermes).

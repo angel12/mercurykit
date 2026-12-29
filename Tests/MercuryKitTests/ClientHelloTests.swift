@@ -324,5 +324,19 @@ struct ClientHelloTests {
 
     @Test func identityWireOmitsAbsentVersion() {
         #expect(ClientIdentity(name: "x").wire == ["name": "x", "kind": "mobile"])
+        #expect(ClientIdentity(name: "x", kind: "desktop").wire == ["name": "x", "kind": "desktop"])
+    }
+
+    /// The fields `gateway/session_presence.py` validates: `idle_seconds` >= 0 and a known `basis`.
+    @Test func activityReportsTheWholeConnection() async throws {
+        let (server, connection) = try await connect()
+        defer { server.stop() }
+        try await connection.reportActivity(idleSeconds: -0.5, canAlert: true)
+        try await connection.reportActivity(idleSeconds: 42, canAlert: false)
+        #expect(frames(server, "client.activity") == [
+            ["sessions": .array([]), "basis": "system", "idle_seconds": 0, "can_alert": true],
+            ["sessions": .array([]), "basis": "system", "idle_seconds": 42, "can_alert": false],
+        ])
+        await connection.stop()
     }
 }
