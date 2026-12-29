@@ -384,3 +384,16 @@ func adoptQuoteReplies(connection: HermesConnection, message: TranscriptMessage)
     _ = message.replyTo.map { ($0.author == .user, $0.excerpt, $0.messageID, $0.rowID) }
     _ = ReplyTarget(json: ["author": "user", "excerpt": "x", "row_id": 1])
 }
+
+/// 0.21.0: files with commands.
+func adoptCommandFiles(connection: HermesConnection, command: SlashCommand) async throws {
+    let photo = StagedUpload(path: "/s/a.png", mime: "image/png")
+    _ = try await connection.askSideQuestion(sessionID: "s1", text: "why?", attachments: [photo])
+    _ = try await connection.userSlashCommands(sessionID: "s1").contains(command.name)
+    do {
+        let result = try await connection.runSlash(sessionID: "s1", command: command, attachments: [photo])
+        _ = (result.output, result.usedAttachments)
+    } catch let error as HermesError where error.commandRefusingAttachments != nil {
+        _ = try await connection.runSlash(sessionID: "s1", command: command)
+    }
+}

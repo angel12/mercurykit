@@ -176,6 +176,19 @@ public enum SlashOutcome: Sendable, Equatable {
     }
 }
 
+/// What a command run with files answered.
+public struct AttachedSlashResult: Sendable, Equatable {
+    /// Terminal-formatted, as `SlashOutcome.output`.
+    public var output: String
+    /// False when the command ran without them: a usage line, say.
+    public var usedAttachments: Bool
+
+    public init(output: String, usedAttachments: Bool) {
+        self.output = output
+        self.usedAttachments = usedAttachments
+    }
+}
+
 /// A parsed `/name arg` line.
 public struct SlashCommand: Sendable, Equatable {
     /// Lowercased, without the slash.
@@ -320,13 +333,50 @@ extension HermesConnection {
         }
     }
 
+    /// Run a command with files. A session authority resolves the server's own
+    /// aliases and gives the files to `/review` and `/refine`; for any other
+    /// command it refuses them before anything runs
+    /// (`HermesError.commandRefusingAttachments`). Refs to other files go in
+    /// the command's text, and `attachments` may then be empty. There is no
+    /// `command.dispatch` fallback: it can't carry files. The legacy socket
+    /// refuses every such call.
+    public func runSlash(
+        sessionID: String, command: SlashCommand, attachments: [StagedUpload]
+    ) async throws -> AttachedSlashResult {
+        let result = try await request(
+            "slash.exec",
+            params: [
+                "session_id": .string(sessionID), "command": .string(command.commandText),
+                "attachments": .array(attachments.map(\.wire)),
+            ],
+            timeout: 120)
+        return AttachedSlashResult(
+            output: result["output"]?.stringValue ?? "",
+            usedAttachments: result["attachments_used"]?.boolValue == true)
+    }
+
+    /// The names (lowercased, no slash) of the commands the user defined on
+    /// the server (`quick_commands`), from `commands.catalog`. One may be
+    /// another name for a command that takes files.
+    public func userSlashCommands(sessionID: String) async throws -> Set<String> {
+        let result = try await request("commands.catalog", params: ["session_id": .string(sessionID)])
+        let own = result["categories"]?.arrayValue?.first { $0["name"]?.stringValue == "User commands" }
+        let names = own?["pairs"]?.arrayValue?.compactMap { $0.arrayValue?.first?.stringValue } ?? []
+        return Set(names.map { $0.drop { $0 == "/" }.lowercased() })
+    }
+
     /// `prompt.btw` — a side question answered from a snapshot of the
     /// conversation while the current turn keeps going. The answer arrives
-    /// as a `btw.complete` event carrying the returned task id.
+    /// as a `btw.complete` event carrying the returned task id. `attachments`
+    /// names uploads staged on this session; a backend that can't take them
+    /// refuses the question.
     @discardableResult
-    public func askSideQuestion(sessionID: String, text: String) async throws -> String {
-        let result = try await request(
-            "prompt.btw", params: ["session_id": .string(sessionID), "text": .string(text)])
+    public func askSideQuestion(
+        sessionID: String, text: String, attachments: [StagedUpload] = []
+    ) async throws -> String {
+        var params: [String: JSONValue] = ["session_id": .string(sessionID), "text": .string(text)]
+        if !attachments.isEmpty { params["attachments"] = .array(attachments.map(\.wire)) }
+        let result = try await request("prompt.btw", params: .object(params))
         guard let taskID = result["task_id"]?.stringValue else {
             throw HermesError.malformedResponse("prompt.btw returned no task_id")
         }
