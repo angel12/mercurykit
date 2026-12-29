@@ -127,7 +127,7 @@ public actor HermesConnection {
     var branchesInFlight: [BranchPoint: Task<BranchResult, any Error>] = [:]
     /// Rewinds whose reply was lost, by session (`rewindTurns`). They outlive
     /// the socket: the server may have committed them.
-    var unansweredRewinds: [String: UnansweredRewind] = [:]
+    var unansweredRewinds: [SessionKey: UnansweredRewind] = [:]
     /// Sessions with a `rewindTurns` running.
     var rewinding: Set<String> = []
     /// The newest event `seq` seen per session (by the session id events
@@ -313,7 +313,7 @@ public actor HermesConnection {
         let result = try await gateway.request(method, params: params, timeout: timeout)
         if method == "prompt.submit", let sessionID = params?["session_id"]?.stringValue {
             // The chat moved on: the next rewind is a new one, not a repeat.
-            unansweredRewinds[sessionID] = nil
+            unansweredRewinds[SessionKey(sessionID, profile: params?["profile"]?.stringValue)] = nil
         }
         return result
     }

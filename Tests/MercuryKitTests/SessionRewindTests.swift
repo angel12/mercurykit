@@ -138,6 +138,7 @@ struct SessionRewindTests {
         (#""content":"[CONTEXT COMPACTION] x ask","display_content":"ask""#, "ask"),
         (#""content":"EXPANDED BODY","display_content":"/work fix it""#, "/work fix it"),
         (#""content":"no","display_kind":"content_refused""#, "no"),
+        (#""content":"ship it","display_metadata":{"model_only":true}"#, "ship it"),
     ])
     func everyMessageTheChatShowsCounts(row: String, text: String) async throws {
         let script = Script()

@@ -18,6 +18,17 @@ public struct RewoundTurns: Sendable, Equatable {
     }
 }
 
+/// A session within its profile: profiles can hold copies with the same id.
+struct SessionKey: Hashable, Sendable {
+    var sessionID: String
+    var profile: String?
+
+    init(_ sessionID: String, profile: String?) {
+        self.sessionID = sessionID
+        self.profile = profile
+    }
+}
+
 /// A rewind that was sent and never answered: the exact request, which the
 /// server answers with the original receipt if it did commit.
 struct UnansweredRewind: Sendable {
@@ -60,13 +71,11 @@ extension TranscriptMessage {
     /// A message the user typed that a rewind may start at: a row the chat
     /// shows as theirs. The server marks the rows it wrote in the user's name
     /// with another `display_kind` (a bare compression summary is `hidden`),
-    /// or with `model_only` and no display text.
+    /// or with an empty display text.
     var isRewindTarget: Bool {
         guard role == "user", rowID != nil, ["", "steer", "content_refused"].contains(displayKind ?? "")
         else { return false }
-        if displayMetadata?["model_only"]?.boolValue == true || raw["display_content"]?.stringValue == "" {
-            return false
-        }
+        if raw["display_content"]?.stringValue == "" { return false }
         func flag(_ key: String) -> Bool? {
             raw[key]?.boolValue ?? raw[key]?.intValue.map { $0 != 0 }
         }
@@ -116,7 +125,7 @@ extension HermesConnection {
         guard let revision, let generation else {
             throw HermesError.malformedResponse("no revision known for \(sessionID); reopen the session")
         }
-        if let unanswered = unansweredRewinds[sessionID], unanswered.params["profile"]?.stringValue == profile,
+        if let unanswered = unansweredRewinds[SessionKey(sessionID, profile: profile)],
             unanswered.revision != revision || unanswered.generation != generation
         {
             // It committed, or something else did: then this conflicts, and
@@ -160,10 +169,11 @@ extension HermesConnection {
     }
 
     private func sendRewind(_ rewind: UnansweredRewind, sessionID: String) async throws -> RewoundTurns? {
-        unansweredRewinds[sessionID] = rewind
+        let key = SessionKey(sessionID, profile: rewind.params["profile"]?.stringValue)
+        unansweredRewinds[key] = rewind
         do {
             let result = try await request("session.mutate", params: rewind.params)
-            unansweredRewinds[sessionID] = nil
+            unansweredRewinds[key] = nil
             if let next = result["revision"]?.intValue { noteRevision(next, for: sessionID) }
             if let next = result["execution_generation"]?.intValue {
                 noteExecutionGeneration(next, for: sessionID)
@@ -172,7 +182,7 @@ extension HermesConnection {
         } catch let HermesError.rpcError(code, message, data) {
             // A named refusal wrote nothing. An unnamed failure may have
             // struck after the commit, so it stays unanswered.
-            if data?["reason"]?.stringValue != nil { unansweredRewinds[sessionID] = nil }
+            if data?["reason"]?.stringValue != nil { unansweredRewinds[key] = nil }
             if data?["reason"]?.stringValue == "session_busy" {
                 throw HermesError.sessionBusy(message: message, field: data?["field"]?.stringValue)
             }
