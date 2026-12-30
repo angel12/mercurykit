@@ -92,12 +92,17 @@ struct PushPreviewTests {
         #expect(preview("ls").match(in: open)?.requestID == "b")
         #expect(preview("ls -").match(in: open) == nil)
         #expect(preview("").match(in: [try approval("")]) == nil)
+        #expect(preview("rm caf\u{e9}").match(in: [try approval("rm cafe\u{301}")]) == nil)
+        #expect(preview("ls").match(in: [try approval("ls", id: "a"), try approval("ls", id: "b")]) == nil)
     }
 
     @Test func aCutCommandMatchesOnlyWhenItIsUnambiguous() throws {
         let cut = preview("deploy pro…", complete: false)
         #expect(cut.match(in: [try approval("deploy prod now"), try approval("ls")])?.command == "deploy prod now")
         #expect(cut.match(in: [try approval("deploy prod"), try approval("deploy process")]) == nil)
+        #expect(cut.match(in: [try approval("  deploy prod")]) != nil)
+        // Incomplete only because its description was cut.
+        #expect(preview("git push", complete: false).match(in: [try approval("git push --force")]) == nil)
     }
 
     @Test func anApprovalWithMoreToReadIsNotCoveredByItsPreview() throws {

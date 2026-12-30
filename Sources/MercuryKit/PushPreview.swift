@@ -81,9 +81,14 @@ public struct PushApprovalPreview: Sendable, Equatable {
     public func match(in open: [ApprovalRequest]) -> ApprovalRequest? {
         let shown = Self.trimmed(command)
         guard !shown.isEmpty else { return nil }
-        if isComplete { return open.first { Self.trimmed($0.command ?? "") == shown } }
-        let start = shown.hasSuffix("…") ? String(shown.dropLast()) : shown
-        let matches = open.filter { ($0.command ?? "").hasPrefix(start) }
+        // A long description alone also makes a preview incomplete; its command is still whole.
+        let isCut = !isComplete && shown.hasSuffix("…")
+        // Compared as bytes: Swift calls two spellings of "é" equal, the shell doesn't.
+        let bytes = Array((isCut ? String(shown.dropLast()) : shown).utf8)
+        let matches = open.filter {
+            let waiting = Self.trimmed($0.command ?? "").utf8
+            return isCut ? waiting.starts(with: bytes) : waiting.elementsEqual(bytes)
+        }
         return matches.count == 1 ? matches[0] : nil
     }
 

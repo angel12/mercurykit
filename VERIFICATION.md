@@ -7,7 +7,7 @@ Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.
 The app side of mercury-push 0.3.0. Additive.
 
 - The key is 32 random bytes made on the device, one per pairing, and goes only to the user's Hermes server (`PATCH /devices/:id`). Previews are AES-256-GCM, bound to the event, kind and device, so the relay can't alter one or attach it to another notification.
-- Hermes gives its approval hook no request id, so an answer is matched to the open approval by its exact command. Two open approvals with the same command are the same question.
+- Hermes gives its approval hook no request id, so an answer is matched to the open approval by its exact command. When two open approvals have the same command, neither is answered. `respondApproval` now says when nothing was waiting any more (`.expired`).
 
 ### Verified
 
