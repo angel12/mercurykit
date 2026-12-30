@@ -262,6 +262,21 @@ public struct SessionHandle: Sendable, Equatable {
     /// `LiveSessionSnapshot.openRequests`).
     public var openRequests: [ServerRequest]? { ServerRequest.openRequests(in: raw) }
 
+    /// Every approval a `session.resume` result says is still waiting, on either wire. Answer one that
+    /// has a `serverRequestID` with `answerServerRequest`, any other with `respondApproval`.
+    public var openApprovals: [ApprovalRequest] {
+        let asked = (openRequests ?? []).compactMap { ApprovalRequest(serverRequest: $0) }
+        let queued: [JSONValue]
+        if let prompts = raw["prompts"]?.arrayValue {
+            queued = prompts.filter { $0["kind"]?.stringValue == "approval" }.compactMap(AuthorityWire.legacyPrompt)
+        } else {
+            queued = raw["pending_approval"].map { [$0] } ?? []
+        }
+        let known = Set(asked.compactMap(\.requestID))
+        return asked + queued.compactMap { ApprovalRequest(payload: $0, sessionID: runtimeID) }
+            .filter { $0.requestID.map(known.contains) != true }
+    }
+
     /// `info.usage` of a resume snapshot (`snapshot_usage`,
     /// `gateway/session_usage.py:357-377`), so a reopened chat starts with
     /// its prompt-cache deadline. Nil when absent. `session.info` is
