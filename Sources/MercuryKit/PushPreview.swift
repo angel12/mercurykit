@@ -57,7 +57,8 @@ public struct PushApprovalPreview: Sendable, Equatable {
     public let requestID: String?
     public let command: String
     public let detail: String
-    /// `command` and `detail` are whole. When false they were cut to fit.
+    /// `command` and `detail` are whole, and all there is to decide on. False when they were cut to fit,
+    /// or when the app has more to show, such as a file change.
     public let isComplete: Bool
     /// Hermes asked through its gateway, so an app can answer.
     public let isAnswerable: Bool
