@@ -82,17 +82,15 @@ public struct PushApprovalPreview: Sendable, Equatable {
     /// The open approval this notification asked about, or nil when it isn't waiting any more. A later
     /// request for the same command is another one.
     public func match(in open: [ApprovalRequest]) -> ApprovalRequest? {
-        guard let requestID, let request = open.first(where: { $0.requestID == requestID }) else { return nil }
-        // The id decides; a whole command must be the one shown too. As bytes: Swift calls two
-        // spellings of "é" equal, the shell doesn't.
-        let waiting = Self.trimmed(request.command ?? "")
-        return !isComplete || waiting.utf8.elementsEqual(Self.trimmed(command).utf8) ? request : nil
+        requestID.flatMap { id in open.first { $0.requestID == id } }
     }
 
-    /// Whether `request` has nothing to decide on beyond what the notification showed: no price, list
+    /// Whether the notification showed all there is to decide on: the whole command, and no price, list
     /// of jobs, recipient, file change, or run on the user's own computer.
-    public static func showsEverything(about request: ApprovalRequest) -> Bool {
-        request.kind == .command && request.jobs.isEmpty && request.effect == nil && request.fileDiff == nil
+    public func showsEverything(about request: ApprovalRequest) -> Bool {
+        // As bytes: Swift calls two spellings of "é" equal, the shell doesn't.
+        isComplete && Self.trimmed(request.command ?? "").utf8.elementsEqual(Self.trimmed(command).utf8)
+            && request.kind == .command && request.jobs.isEmpty && request.effect == nil && request.fileDiff == nil
             && request.runsOn != "device" && request.choices.contains("once")
     }
 

@@ -93,19 +93,19 @@ struct PushPreviewTests {
         // The same command, asked again later.
         #expect(preview("ls").match(in: [try approval("ls", id: "r2")]) == nil)
         #expect(preview("ls", request: nil).match(in: open) == nil)
-        #expect(preview("pwd").match(in: open) == nil)
-        #expect(preview("rm caf\u{e9}").match(in: [try approval("rm cafe\u{301}")]) == nil)
-        #expect(preview("deploy pro…", complete: false).match(in: [try approval("deploy prod now")]) != nil)
     }
 
     @Test func anApprovalWithMoreToReadIsNotCoveredByItsPreview() throws {
-        #expect(PushApprovalPreview.showsEverything(about: try approval("ls")))
-        #expect(PushApprovalPreview.showsEverything(about: try approval("ls", ["runs_on": "docker"])))
+        #expect(preview("ls").showsEverything(about: try approval(" ls\n")))
+        #expect(preview("ls").showsEverything(about: try approval("ls", ["runs_on": "docker"])))
+        #expect(!preview("ls", complete: false).showsEverything(about: try approval("ls")))
+        #expect(!preview("pwd").showsEverything(about: try approval("ls")))
+        #expect(!preview("rm caf\u{e9}").showsEverything(about: try approval("rm cafe\u{301}")))
         let more: [[String: JSONValue]] = [
             ["runs_on": "device"], ["kind": "spend"], ["kind": "schedule"], ["choices": ["deny"]],
             ["kind": "network", "host": "x.com"],
         ]
-        for extra in more { #expect(!PushApprovalPreview.showsEverything(about: try approval("ls", extra))) }
+        for extra in more { #expect(!preview("ls").showsEverything(about: try approval("ls", extra))) }
     }
 
     // MARK: Open approvals of a resumed session
