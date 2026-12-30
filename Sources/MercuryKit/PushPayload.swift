@@ -44,6 +44,11 @@ public struct PushPayload: Sendable, Equatable {
     /// The pairing this copy of the notification was delivered for (the plugin's device id).
     /// Map it with `PushPairing.pairing(forDeviceID:)` to find the server and profile. Nil from older plugins.
     public let deviceID: String?
+    /// The `kind` as sent, which the encrypted preview is bound to.
+    let kindName: String
+    /// The encrypted preview and its cipher, both nil when there is none. See `preview(using:)`.
+    let cipher: String?
+    let ciphertext: String?
 
     /// Returns nil when `userInfo` has no well-formed `mercury` block.
     public init?(userInfo: [AnyHashable: Any]) {
@@ -63,6 +68,9 @@ public struct PushPayload: Sendable, Equatable {
         self.requestID = text("request_id")
         self.cronJob = text("cron_job")
         self.deviceID = text("device_id")
+        self.kindName = kind
+        self.cipher = text("enc")
+        self.ciphertext = text("ciphertext")
     }
 
     /// Prefer the stored session id, then the routing key, else no session.

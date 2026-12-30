@@ -649,10 +649,13 @@ extension HermesConnection {
     ///
     /// `include` names the jobs an allow keeps (`ApprovalJob.index`). Pass it
     /// only when the request lists `jobs`; the authority then requires it.
+    ///
+    /// - Returns: `.expired` when the server says nothing was waiting for this answer.
+    @discardableResult
     public func respondApproval(
         sessionID: String, choice: String, requestID: String? = nil,
         executionGeneration: Int? = nil, include: [Int]? = nil
-    ) async throws {
+    ) async throws -> PromptResponseStatus {
         if speaksSessionAuthority {
             // The authority answers exactly {session_id, execution_generation,
             // prompt_id, choice, include?}; prompt_id is the approval's request id.
@@ -662,19 +665,20 @@ extension HermesConnection {
                 throw HermesError.malformedResponse(
                     "approval has no prompt_id/execution_generation to answer")
             }
-            _ = try await request(
+            let result = try await request(
                 "approval.respond",
                 params: AuthorityWire.approvalParams(
                     sessionID: sessionID, generation: generation,
                     promptID: promptID, choice: choice, include: include))
-            return
+            return result["status"]?.stringValue == "already_resolved" ? .expired : .accepted
         }
         var params: [String: JSONValue] = [
             "session_id": .string(sessionID), "choice": .string(choice),
         ]
         if let requestID, !requestID.isEmpty { params["request_id"] = .string(requestID) }
         if let include, choice != "deny" { params["include"] = AuthorityWire.includeValue(include) }
-        _ = try await request("approval.respond", params: .object(params))
+        let result = try await request("approval.respond", params: .object(params))
+        return result["resolved"]?.intValue == 0 ? .expired : .accepted
     }
 
     /// `clarify.respond` — empty answer = skip. A late respond after expiry

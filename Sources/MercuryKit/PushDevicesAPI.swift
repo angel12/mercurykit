@@ -72,11 +72,12 @@ public struct PushDevice: Sendable, Equatable {
     public let active: Bool
     /// Nil when the plugin predates session scopes (hide the setting) or sends an unknown value.
     public let sessionScope: PushSessionScope?
+    public let previews: PushDevicePreviews
 
     public init(
         deviceID: String, deviceName: String, preferences: PushPreferences, pairedAt: Date?,
         lastDeliveryAt: Date?, lastError: String?, active: Bool,
-        sessionScope: PushSessionScope? = nil
+        sessionScope: PushSessionScope? = nil, previews: PushDevicePreviews = .unsupported
     ) {
         self.deviceID = deviceID
         self.deviceName = deviceName
@@ -86,16 +87,30 @@ public struct PushDevice: Sendable, Equatable {
         self.lastError = lastError
         self.active = active
         self.sessionScope = sessionScope
+        self.previews = previews
     }
 
     init?(json: JSONValue) {
         guard let id = json["device_id"]?.stringValue, let name = json["device_name"]?.stringValue else { return nil }
+        let previews: PushDevicePreviews =
+            switch json["encryption"] {
+            case nil: .unsupported
+            case .null?: .off
+            case let value?:
+                // A cipher this version can't open would show only generic alerts.
+                if value["cipher"]?.stringValue == PushPayload.previewCipher, let id = value["key_id"]?.stringValue {
+                    .on(keyID: id)
+                } else {
+                    .off
+                }
+            }
         self.init(
             deviceID: id, deviceName: name, preferences: PushPreferences(json: json["preferences"]),
             pairedAt: json["paired_at"]?.stringValue.flatMap(PushDate.parse),
             lastDeliveryAt: json["last_delivery_at"]?.stringValue.flatMap(PushDate.parse),
             lastError: json["last_error"]?.stringValue, active: json["active"]?.boolValue ?? true,
-            sessionScope: json["session_scope"]?.stringValue.flatMap(PushSessionScope.init(rawValue:)))
+            sessionScope: json["session_scope"]?.stringValue.flatMap(PushSessionScope.init(rawValue:)),
+            previews: previews)
     }
 }
 
@@ -228,6 +243,24 @@ extension HermesRESTClient {
         }
         guard let device = PushDevice(json: json) else { throw PushDevicesError.malformedResponse }
         guard device.sessionScope != nil else { throw PushDevicesError.featureUnsupported }
+        return device
+    }
+
+    /// `PATCH …/devices/:id?profile=` with only `encryption_key`: encrypt this device's previews with
+    /// `key` from now on, or stop sending them when nil. Save the key first: a preview sent before it
+    /// is saved can't be read. Throws `PushDevicesError`; `.featureUnsupported` when the plugin can't.
+    public func updatePushPreviewKey(
+        profile: String?, deviceID: String, _ key: PushPreviewKey?
+    ) async throws -> PushDevice {
+        let json: JSONValue
+        do {
+            json = try await pushRequest(
+                "PATCH", Self.pushDevicePath(deviceID), profile: profile,
+                body: .object(["encryption_key": key.map { .string($0.encoded) } ?? .null]))
+        } catch PushDevicesError.http(status: 422, code: _) {
+            throw PushDevicesError.featureUnsupported  // older plugins require another field in a PATCH
+        }
+        guard let device = PushDevice(json: json) else { throw PushDevicesError.malformedResponse }
         return device
     }
 
