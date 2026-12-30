@@ -7,12 +7,12 @@ Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.
 The app side of mercury-push 0.3.0. Additive.
 
 - The key is 32 random bytes made on the device, one per pairing, and goes only to the user's Hermes server (`PATCH /devices/:id`). Previews are AES-256-GCM, bound to the event, kind and device, so the relay can't alter one or attach it to another notification.
-- Hermes gives its approval hook no request id, so an answer is matched to the open approval by its exact command. When two open approvals have the same command, neither is answered. `respondApproval` now says when nothing was waiting any more (`.expired`).
+- The preview names the approval's request id, and `PushApprovalPreview.match(in:)` finds only that one. `respondApproval` now says when nothing was waiting any more (`.expired`).
 
 ### Verified
 
-- `swift test`: **MercuryKit 860 tests / 106 suites**, all passing. A fixed vector is shared with the plugin's tests.
-- Live through Mercury Chat's own code against a throwaway Hermes, the mercury-push 0.3.0 plugin and its relay with a stand-in for Apple: approve once ran the command, deny blocked it, answering again was refused, a reply started a turn that finished after its connection closed, and the relay's payloads held no command or reply text. Not yet tried through APNs on an iPhone.
+- `swift test`: **MercuryKit 859 tests / 106 suites**, all passing. A fixed vector is shared with the plugin's tests.
+- Live through Mercury Chat's own code against a throwaway Hermes, the mercury-push 0.3.0 plugin and its relay with a stand-in for Apple: approve once ran the command, deny blocked it, answering again was refused, as was an old notification once the same command was asked again, a reply started a turn that finished after its connection closed, and the relay's payloads held no command or reply text. Not yet tried through APNs on an iPhone.
 
 ## 0.23.0 — commands the gateway leaves to the client
 

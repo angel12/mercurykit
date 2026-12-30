@@ -8,7 +8,7 @@ import Testing
 struct PushPreviewTests {
     static let key = PushPreviewKey(encoded: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")!
     /// Sealed by mercury-push itself; tests/plugin/test_preview.py opens this exact ciphertext.
-    static let vector = "AAECAwQFBgcICQoLPCClfraWq3TjHv7vk9NaHrL0qxaTFDIRWQmBpydLct8hPdyaj6Nn8RjAXcGq401LjSsJ_S6_zLQdrQhdfY-QmpVP5hy6vUMSPniIDYDifoRd_qxATBchHZjRvK0Wg87ouZk7isFj8m7saVvPirrzSXHcrVbUigMIUdylzg"
+    static let vector = "AAECAwQFBgcICQoLPCClfraWq3TjHv7vk9NaHrL0qxaCHi4JXRSR2nQNIogjYp_eg-Nx9xnJHoPspRIanDRAoCiwg7hK_kZ9Os_XipVPpQi6oVIIczqIVM3La4Rd_qwRVgU6BJiOvOBak9bgu5Q8ksFj8m7saVueahRPDM0CEMqBqUC4d4sluOeb9EMGD-mYvlB7-8Kxvyyguw"
 
     private func payload(
         event: String = "11111111-2222-3333-4444-555555555555", kind: String = "approval", device: String? = "dev_1",
@@ -29,19 +29,19 @@ struct PushPreviewTests {
             sessionID: "s1"))
     }
 
-    private func preview(_ command: String, complete: Bool = true, answerable: Bool = true, session: String? = "s1")
-        -> PushApprovalPreview
-    {
+    private func preview(_ command: String, complete: Bool = true, answerable: Bool = true, session: String? = "s1",
+        request: String? = "r1"
+    ) -> PushApprovalPreview {
         PushApprovalPreview(
-            sessionTitle: nil, sessionID: session, command: command, detail: "", isComplete: complete,
-            isAnswerable: answerable)
+            sessionTitle: nil, sessionID: session, requestID: request, command: command, detail: "",
+            isComplete: complete, isAnswerable: answerable)
     }
 
     @Test func opensWhatThePluginSealed() throws {
         let opened = try payload().preview(using: Self.key)
         #expect(opened == .approval(PushApprovalPreview(
-            sessionTitle: nil, sessionID: "s1", command: "rm -rf build", detail: "Deletes files", isComplete: true,
-            isAnswerable: true)))
+            sessionTitle: nil, sessionID: "s1", requestID: "r1", command: "rm -rf build", detail: "Deletes files",
+            isComplete: true, isAnswerable: true)))
     }
 
     @Test func aPreviewMovedToAnotherNotificationDoesNotOpen() throws {
@@ -83,26 +83,19 @@ struct PushPreviewTests {
         #expect(preview("ls").canApprove)
         #expect(!preview("ls", complete: false).canApprove && preview("ls", complete: false).canDeny)
         #expect(!preview("ls", answerable: false).canDeny)
-        #expect(!preview("ls", session: nil).canDeny)
+        #expect(!preview("ls", session: nil).canDeny && !preview("ls", request: nil).canDeny)
         #expect(!preview("").canDeny)
     }
 
-    @Test func theApprovalIsFoundByItsExactCommand() throws {
-        let open = [try approval("ls -l", id: "a"), try approval(" ls\n", id: "b")]
-        #expect(preview("ls").match(in: open)?.requestID == "b")
-        #expect(preview("ls -").match(in: open) == nil)
-        #expect(preview("").match(in: [try approval("")]) == nil)
+    @Test func onlyTheRequestTheNotificationNamedIsAnswered() throws {
+        let open = [try approval("ls", id: "r0"), try approval(" ls\n", id: "r1")]
+        #expect(preview("ls").match(in: open)?.requestID == "r1")
+        // The same command, asked again later.
+        #expect(preview("ls").match(in: [try approval("ls", id: "r2")]) == nil)
+        #expect(preview("ls", request: nil).match(in: open) == nil)
+        #expect(preview("pwd").match(in: open) == nil)
         #expect(preview("rm caf\u{e9}").match(in: [try approval("rm cafe\u{301}")]) == nil)
-        #expect(preview("ls").match(in: [try approval("ls", id: "a"), try approval("ls", id: "b")]) == nil)
-    }
-
-    @Test func aCutCommandMatchesOnlyWhenItIsUnambiguous() throws {
-        let cut = preview("deploy pro…", complete: false)
-        #expect(cut.match(in: [try approval("deploy prod now"), try approval("ls")])?.command == "deploy prod now")
-        #expect(cut.match(in: [try approval("deploy prod"), try approval("deploy process")]) == nil)
-        #expect(cut.match(in: [try approval("  deploy prod")]) != nil)
-        // Incomplete only because its description was cut.
-        #expect(preview("git push", complete: false).match(in: [try approval("git push --force")]) == nil)
+        #expect(preview("deploy pro…", complete: false).match(in: [try approval("deploy prod now")]) != nil)
     }
 
     @Test func anApprovalWithMoreToReadIsNotCoveredByItsPreview() throws {

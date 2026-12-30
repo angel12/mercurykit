@@ -53,6 +53,8 @@ public enum PushPreview: Sendable, Equatable {
 public struct PushApprovalPreview: Sendable, Equatable {
     public let sessionTitle: String?
     public let sessionID: String?
+    /// The approval this is about. Only the encrypted preview names it.
+    public let requestID: String?
     public let command: String
     public let detail: String
     /// `command` and `detail` are whole. When false they were cut to fit.
@@ -61,35 +63,30 @@ public struct PushApprovalPreview: Sendable, Equatable {
     public let isAnswerable: Bool
 
     public init(
-        sessionTitle: String?, sessionID: String?, command: String, detail: String, isComplete: Bool,
-        isAnswerable: Bool
+        sessionTitle: String?, sessionID: String?, requestID: String?, command: String, detail: String,
+        isComplete: Bool, isAnswerable: Bool
     ) {
         self.sessionTitle = sessionTitle
         self.sessionID = sessionID
+        self.requestID = requestID
         self.command = command
         self.detail = detail
         self.isComplete = isComplete
         self.isAnswerable = isAnswerable
     }
 
-    public var canDeny: Bool { isAnswerable && sessionID != nil && !command.isEmpty }
+    public var canDeny: Bool { isAnswerable && sessionID != nil && requestID != nil && !command.isEmpty }
     /// Approving needs the whole command to have been on screen.
     public var canApprove: Bool { canDeny && isComplete }
 
-    /// The open approval this notification asked about, or nil when none is, or when it can't be
-    /// told apart. The notification carries no request id, so its command identifies it.
+    /// The open approval this notification asked about, or nil when it isn't waiting any more. A later
+    /// request for the same command is another one.
     public func match(in open: [ApprovalRequest]) -> ApprovalRequest? {
-        let shown = Self.trimmed(command)
-        guard !shown.isEmpty else { return nil }
-        // A long description alone also makes a preview incomplete; its command is still whole.
-        let isCut = !isComplete && shown.hasSuffix("…")
-        // Compared as bytes: Swift calls two spellings of "é" equal, the shell doesn't.
-        let bytes = Array((isCut ? String(shown.dropLast()) : shown).utf8)
-        let matches = open.filter {
-            let waiting = Self.trimmed($0.command ?? "").utf8
-            return isCut ? waiting.starts(with: bytes) : waiting.elementsEqual(bytes)
-        }
-        return matches.count == 1 ? matches[0] : nil
+        guard let requestID, let request = open.first(where: { $0.requestID == requestID }) else { return nil }
+        // The id decides; a whole command must be the one shown too. As bytes: Swift calls two
+        // spellings of "é" equal, the shell doesn't.
+        let waiting = Self.trimmed(request.command ?? "")
+        return !isComplete || waiting.utf8.elementsEqual(Self.trimmed(command).utf8) ? request : nil
     }
 
     /// Whether `request` has nothing to decide on beyond what the notification showed: no price, list
@@ -149,7 +146,8 @@ extension PushPayload {
             let detail = text("description") ?? ""
             guard !command.isEmpty || !detail.isEmpty else { throw PushPreviewError.malformed }
             return .approval(PushApprovalPreview(
-                sessionTitle: text("title"), sessionID: text("session_id"), command: command, detail: detail,
+                sessionTitle: text("title"), sessionID: text("session_id"), requestID: text("request_id"),
+                command: command, detail: detail,
                 isComplete: json["complete"]?.boolValue ?? false,
                 isAnswerable: json["answerable"]?.boolValue ?? false))
         case .responseReady, .test:
