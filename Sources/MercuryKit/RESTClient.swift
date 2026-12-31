@@ -300,7 +300,7 @@ public struct HermesRESTClient: Sendable {
     /// `/` in an id would splice extra path segments into the route). This is
     /// the only permitted source of `%` in a path handed to
     /// `ServerEndpoint.restURL`, whose `percentEncodedPath` takes it as-is.
-    private func encodePathComponent(_ raw: String) -> String {
+    func encodePathComponent(_ raw: String) -> String {
         raw.addingPercentEncoding(withAllowedCharacters: Self.unreservedCharacters) ?? raw
     }
 
@@ -409,12 +409,12 @@ public struct HermesRESTClient: Sendable {
         return VoiceClientConfig(json: json)
     }
 
-    private func profileQuery(_ profile: String?) -> [URLQueryItem] {
+    func profileQuery(_ profile: String?) -> [URLQueryItem] {
         guard let profile, !profile.isEmpty else { return [] }
         return [URLQueryItem(name: "profile", value: profile)]
     }
 
-    private func get(
+    func get(
         _ path: String,
         query: [URLQueryItem] = [],
         authenticated: Bool = true,
@@ -428,7 +428,7 @@ public struct HermesRESTClient: Sendable {
         return try await perform(request)
     }
 
-    private func post(
+    func post(
         _ path: String,
         query: [URLQueryItem] = [],
         body: JSONValue,
@@ -437,7 +437,7 @@ public struct HermesRESTClient: Sendable {
         try await send("POST", path, query: query, body: body, timeout: timeout)
     }
 
-    private func send(
+    func send(
         _ method: String,
         _ path: String,
         query: [URLQueryItem] = [],

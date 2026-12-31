@@ -231,7 +231,35 @@ public struct CronJob: Sendable, Equatable, Identifiable {
     public var lastFireError: String?
     public var deliver: String?
 
+    // Only the REST rows (`HermesRESTClient.cronJobs`) carry the rest. From
+    // `cron.manage` they stay nil/false, and `prompt` may be a cut preview,
+    // so edit a REST row, never a socket one.
+
+    /// The stored schedule, taken apart.
+    public var scheduleSpec: CronSchedule?
+    /// IANA zone the schedule is pinned to; nil follows the profile's.
+    public var timezone: String?
+    /// Runs a script with no agent, so there is no prompt to edit.
+    public var isScriptOnly = false
+    /// Skills each run loads; a job with one may have an empty prompt.
+    public var skills: [String] = []
+    /// The job also runs a script or a monitor, so its prompt may be empty.
+    public var hasScript = false
+    public var lastError: String?
+    public var lastDeliveryError: String?
+    /// A run is in flight now.
+    public var isRunning = false
+
     public var id: String { jobID }
+
+    /// The `[bot:<name>]` tag as stored, "" without one. An edited name must
+    /// keep it: older gateways find a bot's routines by it.
+    public var nameTag: String {
+        guard name.lowercased().hasPrefix("[bot:"), let close = name.firstIndex(of: "]") else {
+            return ""
+        }
+        return String(name[...close])
+    }
 
     /// The routine's display name with any `[bot:<name>]` namespace stripped.
     /// The tag matches case-insensitively, like `belongsToBot` and the
@@ -265,7 +293,26 @@ public struct CronJob: Sendable, Equatable, Identifiable {
         else { return nil }
         self.jobID = jobID
         name = json["name"]?.stringValue ?? jobID
-        schedule = json["schedule"]?.stringValue
+        // `cron.manage` sends the display string; REST sends the stored
+        // object plus `schedule_display`.
+        scheduleSpec = json["schedule"].flatMap(CronSchedule.init(json:))
+        schedule =
+            json["schedule"]?.stringValue ?? json["schedule_display"]?.stringValue
+            ?? json["schedule"]?["display"]?.stringValue
+        timezone = json["timezone"]?.stringValue
+        isScriptOnly = json["no_agent"]?.truthy ?? false
+        skills =
+            json["skills"]?.arrayValue?.compactMap(\.stringValue)
+            ?? json["skill"]?.stringValue.map { [$0] } ?? []
+        hasScript =
+            json["script"]?.stringValue?.isEmpty == false
+            || json["monitor_script"]?.stringValue?.isEmpty == false
+        lastError = json["last_error"]?.stringValue
+        lastDeliveryError = json["last_delivery_error"]?.stringValue
+        let live = json["live_execution"]?.objectValue != nil
+        isRunning =
+            live
+            || ["claimed", "running"].contains(json["latest_execution"]?["status"]?.stringValue ?? "")
         prompt = json["prompt"]?.stringValue ?? json["prompt_preview"]?.stringValue
         enabled = json["enabled"]?.truthy ?? true
         state = json["state"]?.stringValue
