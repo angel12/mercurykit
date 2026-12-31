@@ -1,6 +1,14 @@
 # Standalone MercuryKit verification
 
-Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.25.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.26.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
+
+## 0.26.0 — routines
+
+The dashboard's `/api/cron` routes. Additive.
+
+- `cronJobs`, `cronJobRuns`, `createCronJob`, `updateCronJob`, `runCronJob`, `stopCronJobRun` and `cronDeliveryTargets`, with `CronRun`, `CronSchedule`, `CronJobFields` and `CronDeliveryTarget`. `CronJob` also reads the dashboard's fuller rows.
+- `swift test`: 873 MercuryKit and 338 MercuryVoiceEngine tests passed. `scripts/check-api-constraints.py` passed.
+- The routines screen built on it (angel12/mercurychat#258) was tried on an iPhone against a live Hermes v1.1.2 server.
 
 ## 0.25.0 — Live Activity pushes
 
