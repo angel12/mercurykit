@@ -248,4 +248,55 @@ struct PushDevicesAPITests {
         let bodies = try server.requests.map { try JSONDecoder().decode(JSONValue.self, from: $0.body) }
         #expect(bodies.map { $0["session_scope"] } == [.string("owned"), nil])
     }
+
+    // MARK: Live Activities
+
+    private static let activity = PushLiveActivity(
+        id: "A-1", token: "abcd", sessionID: "s1", state: .approval, since: Date(timeIntervalSince1970: 1_700_000_000))
+
+    @Test func registerLiveActivitySendsItsTokenAndState() async throws {
+        let server = try await RoutedHTTPServer.start { _ in .init(204, "") }
+        defer { server.stop() }
+        try await client(server).registerPushLiveActivity(
+            profile: "coder", deviceID: "dev_1", Self.activity, now: Date(timeIntervalSince1970: 1_700_000_060.5))
+        let request = try #require(server.requests.first)
+        #expect(request.method == "PUT")
+        #expect(request.path == "\(Self.base)/dev_1/live-activities/A-1?profile=coder")
+        #expect(try JSONDecoder().decode(JSONValue.self, from: request.body) == .object([
+            "token": .string("abcd"), "session_id": .string("s1"), "state": .string("approval"),
+            "since": .number(1_700_000_000), "now": .number(1_700_000_060.5),
+        ]))
+    }
+
+    @Test func removeLiveActivityDeletesIt() async throws {
+        let server = try await RoutedHTTPServer.start { _ in .init(204, "") }
+        defer { server.stop() }
+        try await client(server).removePushLiveActivity(profile: nil, deviceID: "dev_1", activityID: "A-1")
+        let request = try #require(server.requests.first)
+        #expect(request.method == "DELETE")
+        #expect(request.path == "\(Self.base)/dev_1/live-activities/A-1")
+    }
+
+    @Test(arguments: [
+        (501, #"{"error":"live_activities_unsupported"}"#, PushDevicesError.featureUnsupported),  // older relay
+        (405, #"{"detail":"Method Not Allowed"}"#, .featureUnsupported),  // older plugin
+        (404, #"{"detail":"Not Found"}"#, .featureUnsupported),
+        (404, #"{"error":"device_not_found"}"#, .deviceNotFound),
+        (502, #"{"error":"relay_error","relay_error":"unreachable"}"#, .relayError(code: "unreachable")),
+    ])
+    func registerLiveActivityMapsErrors(status: Int, body: String, expected: PushDevicesError) async throws {
+        let server = try await RoutedHTTPServer.start { _ in .init(status, body) }
+        defer { server.stop() }
+        let rest = try client(server)
+        await #expect(throws: expected) {
+            try await rest.registerPushLiveActivity(profile: nil, deviceID: "dev_1", Self.activity)
+        }
+    }
+
+    @Test(arguments: [(#""live_activities":true,"#, true), (#""live_activities":false,"#, false), ("", false)])
+    func decodesLiveActivitySupport(field: String, expected: Bool) throws {
+        let text = #"{"device_id":"dev_1","device_name":"iPhone",\#(field)"preferences":{},"active":true}"#
+        let device = try #require(PushDevice(json: try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))))
+        #expect(device.supportsLiveActivities == expected)
+    }
 }

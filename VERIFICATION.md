@@ -2,6 +2,15 @@
 
 Released as `0.1.0` (`58d303f`), `0.2.0` (`b165d20`), `0.3.0` (`478b021`), `0.3.1` (`4eda260`), `0.4.0` (`bd43e91`), `0.4.1` (`c49cfc8`), `0.5.0` (`21d6afa`), `0.5.1` (`5e81deb`), `0.6.0` (`01b2906`), `0.6.1` (`c243c32`) and `0.7.0` (`705fbee`); `0.11.0` through `0.24.0` are recorded below. Mercury Chat adopted `0.1.0` in angel12/mercurychat#81 and #82, `0.2.0` in #85, `0.3.0` in #87, `0.3.1` in #115, `0.4.0` in #141 and `0.4.1` in #142, and its app-level and live checks are recorded there and in angel12/mercurychat#27. Mercury Voice hasn't migrated.
 
+## 0.25.0 — Live Activity pushes (not released)
+
+The app side of mercury-push 0.4.0. Additive.
+
+- `PushLiveActivity`, `registerPushLiveActivity` and `removePushLiveActivity` (`PUT` and `DELETE …/devices/:id/live-activities/:activity_id`), and `PushDevice.supportsLiveActivities`.
+- A plugin without the routes (404 or 405) and a plugin whose relay is too old (501) both throw `.featureUnsupported`.
+- `swift test`: 863 MercuryKit tests passed, and 338 MercuryVoiceEngine tests passed with `--no-parallel`. On a machine loaded by other work (load average about 100 on 10 cores), changing sets of voice and transport tests ran out of their waiting time; the unchanged `118d4f0` did too. `scripts/check-api-constraints.py` passed.
+- Not run against a live plugin, a relay or APNs.
+
 ## 0.24.0 — encrypted push previews
 
 The app side of mercury-push 0.3.0. Additive.

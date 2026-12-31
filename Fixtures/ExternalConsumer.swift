@@ -182,6 +182,10 @@ func adoptMercuryPush(endpoint: ServerEndpoint, rest: HermesRESTClient, deviceTo
     let scoped: PushDevice = try await rest.updatePushSessionScope(profile: nil, deviceID: "dev_1", .owned)
     _ = scoped.sessionScope == PushSessionScope.all || scoped.sessionScope == .ownedOrAway
     try await rest.claimPushSession(profile: nil, deviceID: "dev_1", sessionID: "s1")
+    try await rest.registerPushLiveActivity(
+        profile: nil, deviceID: "dev_1",
+        PushLiveActivity(id: "A-1", token: "ab", sessionID: "s1", state: .working, since: Date()))
+    try await rest.removePushLiveActivity(profile: nil, deviceID: "dev_1", activityID: "A-1")
     _ = try await rest.pairPushDevice(
         profile: nil, installationID: "i", pairingCode: "c", deviceName: "n", preferences: nil, sessionScope: .all)
     try await rest.unpairPushDevice(profile: nil, deviceID: "dev_1")

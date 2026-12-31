@@ -60,6 +60,37 @@ public enum PushSessionScope: String, Sendable, Equatable, Codable {
     case ownedOrAway = "owned_or_away"
 }
 
+/// An ActivityKit Live Activity that shows one session's turn, for the plugin to keep up to date.
+/// Its pushes can't be encrypted: the relay and Apple can read the state and when the turn began.
+public struct PushLiveActivity: Sendable, Equatable {
+    /// What a running turn is doing. The plugin sends the endings itself.
+    public enum State: String, Sendable, Equatable {
+        case working
+        /// Hermes waits for an approval.
+        case approval
+        /// Hermes waits for an answer or a password.
+        case answer
+    }
+
+    /// The app's own id for the activity: 1 to 64 letters, digits and hyphens. Make it random.
+    public let id: String
+    /// The activity's push token as lowercase hex (`PushPairing.hexToken`), not the device's.
+    public let token: String
+    public let sessionID: String
+    /// What the activity shows now, in case the plugin hasn't seen this turn.
+    public let state: State
+    /// When the turn began, by this device's clock.
+    public let since: Date
+
+    public init(id: String, token: String, sessionID: String, state: State, since: Date) {
+        self.id = id
+        self.token = token
+        self.sessionID = sessionID
+        self.state = state
+        self.since = since
+    }
+}
+
 /// A device paired with one Hermes profile, as the plugin reports it (credentials never leave Hermes).
 public struct PushDevice: Sendable, Equatable {
     public let deviceID: String
@@ -73,11 +104,14 @@ public struct PushDevice: Sendable, Equatable {
     /// Nil when the plugin predates session scopes (hide the setting) or sends an unknown value.
     public let sessionScope: PushSessionScope?
     public let previews: PushDevicePreviews
+    /// The plugin has the Live Activity routes. Its relay may still be too old for them.
+    public let supportsLiveActivities: Bool
 
     public init(
         deviceID: String, deviceName: String, preferences: PushPreferences, pairedAt: Date?,
         lastDeliveryAt: Date?, lastError: String?, active: Bool,
-        sessionScope: PushSessionScope? = nil, previews: PushDevicePreviews = .unsupported
+        sessionScope: PushSessionScope? = nil, previews: PushDevicePreviews = .unsupported,
+        supportsLiveActivities: Bool = false
     ) {
         self.deviceID = deviceID
         self.deviceName = deviceName
@@ -88,6 +122,7 @@ public struct PushDevice: Sendable, Equatable {
         self.active = active
         self.sessionScope = sessionScope
         self.previews = previews
+        self.supportsLiveActivities = supportsLiveActivities
     }
 
     init?(json: JSONValue) {
@@ -110,7 +145,7 @@ public struct PushDevice: Sendable, Equatable {
             lastDeliveryAt: json["last_delivery_at"]?.stringValue.flatMap(PushDate.parse),
             lastError: json["last_error"]?.stringValue, active: json["active"]?.boolValue ?? true,
             sessionScope: json["session_scope"]?.stringValue.flatMap(PushSessionScope.init(rawValue:)),
-            previews: previews)
+            previews: previews, supportsLiveActivities: json["live_activities"]?.boolValue ?? false)
     }
 }
 
@@ -142,7 +177,7 @@ public enum PushDevicesError: Error, Sendable, Equatable, LocalizedError {
     /// 404 with no plugin error code, or 405: the plugin isn't installed or its routes aren't mounted
     /// (Hermes' SPA catch-all answers 405 to POST, PUT, PATCH and DELETE on unmounted routes).
     case pluginUnavailable
-    /// The plugin predates this feature (for example session scopes); update mercury-push on the server.
+    /// The plugin, or for Live Activities (501) its relay, predates this feature; update mercury-push.
     case featureUnsupported
     /// Hermes rejected the credentials, even after one refresh.
     case unauthorized
@@ -178,6 +213,7 @@ public enum PushDevicesError: Error, Sendable, Equatable, LocalizedError {
         case (404, "device_not_found"): self = .deviceNotFound
         case (404, "profile_not_found"): self = .profileNotFound
         case (404, _), (405, _): self = .pluginUnavailable
+        case (501, "live_activities_unsupported"): self = .featureUnsupported
         case (400, "invalid_profile"): self = .invalidProfile
         case (409, "plugin_not_enabled"): self = .pluginNotEnabled(profile: json?["profile"]?.stringValue ?? "")
         default: self = .http(status: status, code: code)
@@ -272,6 +308,34 @@ extension HermesRESTClient {
             body: nil)
     }
 
+    /// `PUT …/devices/:id/live-activities/:activity_id?profile=`: the plugin sends this activity its
+    /// session's states until the turn ends or `removePushLiveActivity`. Send it again with the same
+    /// `id` when ActivityKit replaces the token. `now` is this device's clock, so the plugin can
+    /// correct for a difference. Throws `PushDevicesError`; `.featureUnsupported` when the plugin or
+    /// its relay is too old.
+    public func registerPushLiveActivity(
+        profile: String?, deviceID: String, _ activity: PushLiveActivity, now: Date = Date()
+    ) async throws {
+        let body: [String: JSONValue] = [
+            "token": .string(activity.token), "session_id": .string(activity.sessionID),
+            "state": .string(activity.state.rawValue), "since": .number(activity.since.timeIntervalSince1970),
+            "now": .number(now.timeIntervalSince1970),
+        ]
+        do {
+            _ = try await pushRequest(
+                "PUT", Self.liveActivityPath(deviceID, activity.id), profile: profile, body: .object(body))
+        } catch PushDevicesError.pluginUnavailable {
+            throw PushDevicesError.featureUnsupported  // a plugin without the route
+        }
+    }
+
+    /// `DELETE …/devices/:id/live-activities/:activity_id?profile=`: no more pushes for this activity,
+    /// and the plugin forgets its token. Succeeds for an unknown one. Throws `PushDevicesError`.
+    public func removePushLiveActivity(profile: String?, deviceID: String, activityID: String) async throws {
+        _ = try await pushRequest(
+            "DELETE", Self.liveActivityPath(deviceID, activityID), profile: profile, body: nil)
+    }
+
     /// `POST …/devices/:id/test?profile=`: returns the queued event id. Throws `PushDevicesError`.
     public func sendTestPush(profile: String?, deviceID: String) async throws -> String {
         let json = try await pushRequest("POST", Self.pushDevicePath(deviceID) + "/test", profile: profile, body: nil)
@@ -287,6 +351,10 @@ extension HermesRESTClient {
 
     private static func pushDevicePath(_ deviceID: String) -> String {
         pushDevicesPath + "/" + pathSegment(deviceID)
+    }
+
+    private static func liveActivityPath(_ deviceID: String, _ activityID: String) -> String {
+        pushDevicePath(deviceID) + "/live-activities/" + pathSegment(activityID)
     }
 
     private static func pathSegment(_ raw: String) -> String {
