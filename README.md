@@ -28,6 +28,8 @@ Bot Mode (from Mercury Chat #78/#79) is in the kit as wire calls and decoders, p
 
 The profile editor (mercurychat#27 Phase 3) adds three protocol-only calls: `describeProfile(name:)` (`profiles.describe`) returns the editor snapshot — soul, model pin, skills, toolsets and MCP servers; `configureProfile(name:changes:)` (`profiles.configure`) saves any subset of those sections independently via `ProfileChanges`, reporting `failedSections` and a pending `confirmationRequired` for a guarded model pick; and `modelInventory(profile:)` (`model.options`, scoped to the profile) lists the models and providers that profile can pin. No UI strings or policy: which sections to show, and how to render a confirmation prompt, remain in consumers.
 
+Routines have two surfaces. `listCronJobs`, `setCronJobEnabled` and `removeCronJob` use the socket's `cron.manage`, which can't run a job and may cut its prompt. The `HermesRESTClient` calls in `RoutinesAPI.swift` (`cronJobs`, `cronJobRuns`, `createCronJob`, `updateCronJob`, `runCronJob`, `stopCronJobRun`, `cronDeliveryTargets`) use the dashboard's `/api/cron` routes: edit only the rows `cronJobs` returns, and fall back to the socket list on a 404. `runCronJob` may not return until the run ends, so follow it with `cronJobs` (`CronJob.isRunning`).
+
 ## Hermes desktop contract 7
 
 Since contract 7, blocking prompts are JSON-RPC requests from the server (`ServerRequest`, ids `srq-<hex>`), and a socket must advertise `client.capabilities {server_requests: true}` or they are cancelled server-side. This is a per-app switch, `ServerRequestPolicy`, passed to `HermesConnection`. It defaults to `.disabled`, which behaves exactly like the contract-6 client: nothing is advertised and request frames are ignored.
